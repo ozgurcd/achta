@@ -3,7 +3,7 @@ title: achta
 category: repo
 status: authoritative
 sources: PROJECT_SPEC.md, README.md, Makefile, RULE-FLOOR.md, RELEASE_NOTES.md
-updated: 2026-11-14
+updated: 2026-11-26
 verified: 2026-11-03
 co_versioned: true
 ---
@@ -113,7 +113,14 @@ commands, whose own effects remain the caller's responsibility.
   `achta.replacement-replay.v1` artifact; verb/script identity, citations, and
   the complete fixture set must agree row-for-row. Legacy v1 claims are
   attestations and candidates make no claim.
-- `hook cd` is a workspace-independent Bash PreToolUse guard. It strips
+- `hook cd` and `hook journal` take `--agent claude|codex|opencode|agy`
+  (default claude; unknown exits 2). `internal/hookagent` reads each agent's
+  input into one common event and writes the shared decision in the agent's
+  format; `--record ABS_DIR` saves raw input as a fixture, `hook --selftest`
+  replays fixtures against the verdict table, and `hook --help` prints each
+  agent's registration. Unreadable hook input denies, naming the tool. The
+  codex format is unverified and no agent has a recorded fixture.
+- `hook cd` is a workspace-independent shell PreToolUse guard. It strips
   heredoc bodies, keeps pipelines together, and denies committed-table writes
   unless each writer has a leading absolute/home `cd`, its own absolute
   repository selector, or absolute file targets. Redirects and pipeline writers
@@ -122,7 +129,7 @@ commands, whose own effects remain the caller's responsibility.
   Git, environment reads or symlink resolution. A stripped cd is never inferred;
   use an absolute writer selector or target. Denials name a working retry.
   Unknown verbs are not writes;
-  unparseable input warns and allows. File-descriptor duplication and exact
+  a command the rule cannot parse warns and allows. File-descriptor duplication and exact
   `/dev/null` output are read-only, while numeric and combined redirects to
   files remain writes. Its stable contract is `achta.hook-cd.v1`.
   Git config reads, Achta help flags and derive previews need no selector;
@@ -264,3 +271,4 @@ Verification and both release stages use `ozgurcd/lictor/.github/actions/go-tool
 | 2026-11-11 | `co-versioned` | ACHTA-WITNESS-FAILED-NAMES: `achta.witness-summary.v1` gains the optional array `missing_target_names` (planned targets with no recorded result, plan order, empty when none); human output names them after the missing count; rule WITNESS-MISSING-NAMES-1 armed with a mutation proof; changelog and release notes gain an Unreleased section for both arrays. |
 | 2026-11-11 | `co-versioned` | ACHTA-WITNESS-FAILED-NAMES: advance source and exact fixtures to v0.5.24 with changelog and release notes for the witness summary `failed_target_names` and `missing_target_names` arrays; the owner merges and publishes the annotated tag, which releases the Homebrew cask. |
 | 2026-11-14 | `co-versioned` | ACHTA-CI-ONCE: owner instruction, CI runs each check once per change. `verify.yml` runs on pull requests and `workflow_dispatch`, not also on push to main; release.yml is one job without the re-run `make verify`, `make release-check` and snapshot build; `make verify` drops `go build ./...` and its `release-notes-check` prerequisite. RELEASE-NOTES-LOCAL-PARITY-1 and RELEASE-PINNED-CHECK-1 amended, rehashed and re-proved by mutation; floor stays 67; P-081 supersedes P-078. |
+| 2026-11-26 | `co-versioned` | ACHTA-HOOK-AGENT: `hook cd` and `hook journal` gain `--agent claude\|codex\|opencode\|agy` through `internal/hookagent` read/decide/write layers, `--record ABS_DIR`, `hook --selftest` replaying the shared verdict table (moved to `hookcd.VerdictTable`, three rows added) through every agent, and per-agent registration in `hook --help`; unreadable hook input now denies; HOOK-CD-WORKDIR-1 and HOOK-CD-RETRY-1 amended, rehashed and re-proved by mutation; floor stays 67. |

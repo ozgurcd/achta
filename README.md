@@ -281,6 +281,14 @@ other commands in a pipeline or chain retain their own write checks.
 For example, `git config --show-origin user.name` and
 `achta decision add --help` pass; `git config user.name Example` needs a selector.
 
+`--agent claude|codex|opencode|agy` (default claude) selects the agent's input
+and output format; the rules are the same for every agent. Hook input that
+cannot be read is denied, naming the tool; a command the rule cannot parse
+still warns and allows. `achta hook --help` prints the registration for each
+agent, `--record ABS_DIR` saves one raw input as a test fixture and allows, and
+`achta hook --selftest [--fixtures ABS_DIR]` replays fixtures against the
+verdict table.
+
 The stable hook contract is `achta.hook-cd.v1`. A Claude Code owner can add
 this object to the existing `hooks.PreToolUse` array in the machine-local
 settings file:
@@ -291,7 +299,7 @@ settings file:
   "hooks": [
     {
       "type": "command",
-      "command": "achta hook cd"
+      "command": "achta hook cd --agent claude"
     }
   ]
 }
@@ -767,8 +775,9 @@ limited to 1024 bytes, reject secret-like input, and retain the newest 200 lines
 Each append is atomic; a later repository failure does not undo earlier notes.
 Never put credentials or sensitive values in notes.
 
-An optional SessionStart command, `achta hook journal`, adds this context only
-for compact or resume. It is silent on errors and always exits zero, with a
+An optional SessionStart command, `achta hook journal [--agent AGENT]`, adds
+this context only for compact or resume (agy reports no source, so on every
+session start). It is silent on errors and always exits zero, with a
 two-second work bound. Register it yourself with matcher compact|resume and a
 five-second harness timeout. Achta does not change your harness settings.
 

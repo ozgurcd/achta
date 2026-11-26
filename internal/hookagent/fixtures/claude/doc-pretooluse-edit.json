@@ -1,0 +1,1 @@
+{"session_id":"doc-session","transcript_path":"/home/doc/.claude/projects/doc/transcript.jsonl","cwd":"/home/doc/project","permission_mode":"default","hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"/home/doc/project/main.go","old_string":"a","new_string":"b"}}

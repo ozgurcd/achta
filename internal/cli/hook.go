@@ -1,11 +1,16 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
+	"time"
 
+	"github.com/ozgurcd/achta/internal/hookagent"
 	"github.com/ozgurcd/achta/internal/hookcd"
 )
 
@@ -32,40 +37,155 @@ func hookLimits(stderr io.Writer) hookcd.Limits {
 	return hookcd.Limits{MaxVariables: read(hookMaxVariablesEnv), MaxValueBytes: read(hookMaxValueBytesEnv)}
 }
 
-func runHook(args []string, stdin io.Reader, stderr io.Writer) int {
-	rest, err := requireSubcommand(args, "cd")
-	if err != nil {
-		fmt.Fprintf(stderr, "achta hook cd: %v\n", err)
-		return 2
-	}
-	if len(rest) != 0 {
-		fmt.Fprintf(stderr, "achta hook cd: unexpected argument %q\n", rest[0])
-		return 2
-	}
-	payload, err := io.ReadAll(io.LimitReader(stdin, hookcd.MaxInput+1))
-	if err != nil {
-		fmt.Fprintln(stderr, "achta hook cd: WARNING — could not read PreToolUse input; allowing")
-		return 0
-	}
-	result := hookcd.EvaluateWithLimits(payload, hookLimits(stderr))
-	switch result.Verdict {
-	case hookcd.Allow:
-		return 0
-	case hookcd.Warn:
-		fmt.Fprintf(stderr, "achta hook cd: WARNING — %s; allowing\n", result.Reason)
-		return 0
-	case hookcd.Deny:
-		fmt.Fprintf(stderr, "achta hook cd: DENY — statement %d (%s) may write without an absolute repository selector\n", result.Statement, result.Verb)
-		if result.Problem != "" {
-			fmt.Fprintf(stderr, "why: %s\n", result.Problem)
+type hookArgs struct {
+	sub      string
+	agent    hookagent.Agent
+	record   string
+	fixtures string
+	selftest bool
+	help     bool
+}
+
+// parseHookArgs reads `hook` arguments in any order. It keeps parsing after
+// the first error, so the subcommand is known even when a flag is wrong.
+func parseHookArgs(args []string) (hookArgs, error) {
+	parsed := hookArgs{agent: hookagent.Claude}
+	var first error
+	keep := func(err error) {
+		if first == nil {
+			first = err
 		}
-		if result.Hint != "" {
-			fmt.Fprintf(stderr, "hint: %s\n", result.Hint)
+	}
+	value := func(i *int, name string) string {
+		arg := args[*i]
+		if v, ok := strings.CutPrefix(arg, name+"="); ok {
+			return v
 		}
-		fmt.Fprintf(stderr, "fix: %s\n", result.Fix)
+		if *i+1 >= len(args) {
+			keep(fmt.Errorf("%s requires a value", name))
+			return ""
+		}
+		*i++
+		return args[*i]
+	}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--agent" || strings.HasPrefix(arg, "--agent="):
+			agent, err := hookagent.Parse(value(&i, "--agent"))
+			if err != nil {
+				keep(err)
+			}
+			parsed.agent = agent
+		case arg == "--record" || strings.HasPrefix(arg, "--record="):
+			parsed.record = value(&i, "--record")
+		case arg == "--fixtures" || strings.HasPrefix(arg, "--fixtures="):
+			parsed.fixtures = value(&i, "--fixtures")
+		case arg == "--selftest":
+			parsed.selftest = true
+		case arg == "--help" || arg == "-h":
+			parsed.help = true
+		case (arg == "cd" || arg == "journal") && parsed.sub == "":
+			parsed.sub = arg
+		default:
+			keep(fmt.Errorf("unexpected argument %q", arg))
+		}
+	}
+	if first == nil && parsed.selftest && (parsed.sub != "" || parsed.record != "") {
+		first = errors.New("--selftest takes no subcommand and no --record")
+	}
+	if first == nil && parsed.fixtures != "" && !parsed.selftest {
+		first = errors.New("--fixtures requires --selftest")
+	}
+	return parsed, first
+}
+
+// hookJournalRequested reports whether hook arguments select `journal`, whose
+// errors stay silent and which therefore runs before global parsing.
+func hookJournalRequested(args []string) bool {
+	parsed, _ := parseHookArgs(args)
+	return parsed.sub == "journal"
+}
+
+// recordHookInput writes one raw input for fixtures and always allows.
+func recordHookInput(parsed hookArgs, stdin io.Reader, stderr io.Writer) int {
+	payload, err := io.ReadAll(io.LimitReader(stdin, hookagent.MaxInput+1))
+	if err == nil {
+		_, err = hookagent.Record(parsed.record, parsed.agent, payload, time.Now())
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "achta hook: WARNING — not recorded: %v; allowing\n", err)
+	}
+	return 0
+}
+
+// runHookJournal keeps `hook journal` silent with exit 0 on every error except
+// an unknown agent, which is a registration mistake and exits 2.
+func runHookJournal(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	parsed, err := parseHookArgs(args)
+	var unknown hookagent.UnknownAgentError
+	if errors.As(err, &unknown) {
+		fmt.Fprintf(stderr, "achta hook journal: %v\n", err)
 		return 2
-	default:
-		fmt.Fprintln(stderr, "achta hook cd: WARNING — evaluator returned an unknown verdict; allowing")
+	}
+	if err != nil || parsed.selftest {
 		return 0
 	}
+	if parsed.help {
+		fmt.Fprint(stdout, hookagent.Help())
+		return 0
+	}
+	if parsed.record != "" {
+		return recordHookInput(parsed, stdin, stderr)
+	}
+	return runJournalHook(parsed.agent, stdin, stdout)
+}
+
+func runHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	parsed, err := parseHookArgs(args)
+	if err != nil {
+		fmt.Fprintf(stderr, "achta hook: %v\n", err)
+		return 2
+	}
+	switch {
+	case parsed.help:
+		fmt.Fprint(stdout, hookagent.Help())
+		return 0
+	case parsed.selftest:
+		fixtures := hookagent.DocumentedFixtures()
+		if parsed.fixtures != "" {
+			info, err := os.Stat(parsed.fixtures)
+			if !filepath.IsAbs(parsed.fixtures) || err != nil || !info.IsDir() {
+				fmt.Fprintln(stderr, "achta hook: --fixtures requires an absolute directory")
+				return 2
+			}
+			fixtures = os.DirFS(parsed.fixtures)
+		}
+		report := hookagent.Selftest(fixtures, hookLimits(stderr))
+		for _, line := range report.Lines {
+			fmt.Fprintln(stdout, line)
+		}
+		if report.Failures != 0 {
+			fmt.Fprintf(stdout, "selftest: %d failure(s)\n", report.Failures)
+			return 1
+		}
+		fmt.Fprintln(stdout, "selftest: OK")
+		return 0
+	case parsed.record != "":
+		return recordHookInput(parsed, stdin, stderr)
+	case parsed.sub == "journal":
+		return runHookJournal(args, stdin, stdout, stderr)
+	case parsed.sub != "cd":
+		fmt.Fprintln(stderr, "achta hook: missing subcommand cd or journal (see achta hook --help)")
+		return 2
+	}
+	payload, err := io.ReadAll(io.LimitReader(stdin, hookagent.MaxInput+1))
+	var event hookagent.Event
+	if err != nil {
+		err = hookagent.ReadError{Reason: "cannot read hook input"}
+	} else {
+		event, err = hookagent.ReadTool(parsed.agent, payload)
+	}
+	decision := hookagent.Decide(event, err, hookLimits(stderr))
+	return hookagent.WriteTool(parsed.agent, decision, stdout, stderr)
 }

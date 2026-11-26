@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+`achta hook cd` and `achta hook journal` take `--agent claude|codex|opencode|agy`
+(default claude, so existing registrations keep working; an unknown agent exits
+2). A per-agent read layer maps the agent's input to one common event, the
+rules stay shared, and a per-agent write layer answers in the agent's format:
+exit 2 and stderr for claude, codex and opencode, a `decision` JSON for agy;
+journal context as `additionalContext`, plain text (opencode) or
+`injectSteps` (agy). Behaviour change: hook input that cannot be read (not
+JSON, no tool, a shell or write-capable tool without its command or path) is
+now denied with the tool's name instead of warning and allowing; a command the
+shell rule cannot parse still warns and allows. New: `--record ABS_DIR` saves
+raw input as a fixture, `achta hook --selftest [--fixtures ABS_DIR]` replays
+fixtures against the verdict table, and `achta hook --help` prints each agent's
+registration. The codex format is unverified and no agent has a recorded
+fixture yet.
+
 ## v0.5.24 — 2026-11-11
 
 `witness summarize` names the targets behind its counts. The

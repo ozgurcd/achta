@@ -1193,3 +1193,22 @@ re-run `make verify`, `make release-check` and snapshot build are gone.
 prerequisite. RELEASE-NOTES-LOCAL-PARITY-1 and RELEASE-PINNED-CHECK-1 are
 amended, rehashed and re-proved by mutation through Rulefloor; the floor and
 red-proof count stay 67. README and PROJECT_SPEC describe the new shape.
+
+## [2026-11-26] feature | ACHTA-HOOK-AGENT
+
+`achta hook cd` and `achta hook journal` take `--agent claude|codex|opencode|agy`
+(default claude). The new `internal/hookagent` package reads each agent's hook
+input into one common event, applies the shared rules (`hookcd.EvaluateCommand`
+for shell commands, the journal compact/resume rule) and writes the agent's
+output: exit 2 and stderr for claude, codex and opencode; a `decision` JSON for
+agy; context as `additionalContext`, plain text or `injectSteps`. Owner
+decisions: claude keeps exit 2 and stderr; unreadable hook input denies with the
+tool's name while an unparseable command still warns and allows; agents without
+recorded fixtures are not refused. The verdict table moved to
+`hookcd.VerdictTable` and gained three rows; `hook --selftest` replays it
+through every agent's documented sample, and `--record ABS_DIR` saves raw input
+for fixtures. The agy format is from antigravity.google/docs/hooks; the codex
+format follows the brief and is unverified (its documentation host was not
+reachable); no agent has a recorded fixture. HOOK-CD-WORKDIR-1 and
+HOOK-CD-RETRY-1 were amended, rehashed and re-proved by mutation; the floor
+stays 67.

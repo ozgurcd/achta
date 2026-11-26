@@ -174,3 +174,31 @@ func TestJournalCheckWitness(t *testing.T) {
 		t.Fatal("make check witness missing")
 	}
 }
+
+// Each agent's session start reaches the same journal rule and gets the
+// brief in its own context format.
+func TestJournalHookAgents(t *testing.T) {
+	repo := claimFixture(t)
+	claimRun(t, repo, 0, "take", "--slice", "JOURNAL")
+	tests := []struct {
+		agent   string
+		payload map[string]any
+		prefix  string
+	}{
+		{"claude", map[string]any{"source": "resume", "cwd": repo}, `{"hookSpecificOutput":`},
+		{"codex", map[string]any{"hook_event_name": "SessionStart", "source": "compact", "cwd": repo}, `{"hookSpecificOutput":`},
+		{"opencode", map[string]any{"source": "compact", "directory": repo}, "Journal (live"},
+		{"agy", map[string]any{"conversationId": "c", "workspacePaths": []string{repo}}, `{"injectSteps":[{"systemMessage":`},
+	}
+	for _, test := range tests {
+		payload, _ := json.Marshal(test.payload)
+		out := journalCommand(t, string(payload), 0, "hook", "journal", "--agent", test.agent)
+		if !strings.HasPrefix(out, test.prefix) || !strings.Contains(out, "JOURNAL@") {
+			t.Fatalf("%s output %q", test.agent, out)
+		}
+	}
+	if out := journalCommand(t, `{"source":"startup","cwd":"`+repo+`"}`, 0, "hook", "journal", "--agent", "codex"); out != "" {
+		t.Fatalf("codex startup output %q", out)
+	}
+	journalCommand(t, `{}`, 2, "hook", "journal", "--agent", "gemini")
+}

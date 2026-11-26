@@ -96,11 +96,19 @@ func EvaluateWithLimits(payload []byte, limits Limits) Result {
 	if err := decoder.Decode(&trailing); err != io.EOF {
 		return warning("PreToolUse input contains trailing JSON data")
 	}
-	if envelope.ToolInput.Command == nil || len(*envelope.ToolInput.Command) > MaxCommand {
+	if envelope.ToolInput.Command == nil {
 		return warning("tool_input.command is missing, not a string, or exceeds the command bound")
 	}
+	return EvaluateCommand(*envelope.ToolInput.Command, limits)
+}
 
-	command, err := stripHeredocBodies(*envelope.ToolInput.Command)
+// EvaluateCommand applies the shell rules to one command string. It is the
+// agent-independent decision layer: callers decode their own hook envelope.
+func EvaluateCommand(raw string, limits Limits) Result {
+	if len(raw) > MaxCommand {
+		return warning("tool_input.command is missing, not a string, or exceeds the command bound")
+	}
+	command, err := stripHeredocBodies(raw)
 	if err != nil {
 		return warning(err.Error())
 	}

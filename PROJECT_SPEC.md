@@ -1388,12 +1388,55 @@ workspace-confined, invokes neither shell nor Git, and writes nothing.
 ### 7.25 Working-directory PreToolUse hook
 
 ```text
-achta hook cd
+achta hook cd      [--agent claude|codex|opencode|agy] [--record ABS_DIR]
+achta hook journal [--agent claude|codex|opencode|agy] [--record ABS_DIR]
+achta hook --record ABS_DIR [--agent AGENT]
+achta hook --selftest [--fixtures ABS_DIR]
+achta hook --help
 ```
 
 `hook cd` is workspace-independent and reads one bounded PreToolUse JSON
-document from stdin. It evaluates only the string at `tool_input.command` and
-never executes that command. Heredoc bodies are stripped before statements are
+document from stdin. It is three layers (`internal/hookagent`): a per-agent
+read layer turns the agent's input into one common event (agent, event, tool,
+kind `shell|edit|write|multi_edit|patch|read|other`, command, paths, cwd,
+session); the shared decision layer applies the rules below to shell commands
+and allows every other parsed tool; a per-agent write layer turns the decision
+into the agent's output and exit code. Agent-specific names live only in the
+read and write layers. `--agent` defaults to `claude`; an unknown agent exits 2.
+
+| Agent | Input read | Shell tool and command | Deny | Journal source | Context output |
+|---|---|---|---|---|---|
+| claude | `tool_name`, `tool_input`, `cwd` | `Bash` `command` (no `tool_name` with a `tool_input.command` string also reads as Bash) | exit 2, stderr | `source` compact/resume | `hookSpecificOutput.additionalContext` |
+| codex | as claude | `Bash` `command` | exit 2, stderr | `source` compact/resume | as claude |
+| opencode | plugin: `tool`, `sessionID`, `args` | `bash` `args.command` (`args.workdir` is the cwd) | exit 2, stderr (the plugin throws) | plugin `source` compact/resume, `directory` | the text on stdout |
+| agy | `toolCall.name`, `toolCall.args`, `conversationId`, `workspacePaths` | `run_command` `CommandLine` (`Cwd`) | exit 0, stdout `{"decision":"deny","reason":...}` | none: every SessionStart | `injectSteps[].systemMessage` |
+
+Write-capable tools by agent: claude `Edit`, `Write`, `MultiEdit`,
+`NotebookEdit`; codex `apply_patch`; opencode `edit`, `write`, `multiedit`,
+`patch`, `apply_patch`; agy `write_to_file`, `replace_file_content`,
+`multi_replace_file_content`. Each must carry its path (or, for patch tools, an
+input object). Input that is not one bounded JSON object, names no tool, or
+carries a shell or write-capable tool whose command or path cannot be read is
+denied with the tool's name (fail closed). A tool the agent's table does not
+know reads as `other` and is allowed. The claude format is the one the
+existing registrations use; the agy format comes from
+antigravity.google/docs/hooks; the codex format follows the Claude-like shape
+named by the ACHTA-HOOK-AGENT brief without verified documentation; the
+opencode format is the plugin contract printed by `hook --help`. None has a
+recorded fixture yet.
+
+`--record ABS_DIR` writes the raw input to `ABS_DIR/<agent>-<UTC time>.json`
+(the directory is created 0700 and refused when it is a symlink or open to
+group or others; the file is 0600, created exclusively) and allows without
+evaluating; a recording failure warns and still allows. `--selftest` replays
+`ABS_DIR/<agent>/*.json`, or the built-in documented samples: each shell
+fixture is replayed once per committed verdict-table row with the row's command
+substituted into the agent's command field, through read, decide and write;
+other tool fixtures must read; session fixtures must read and produce context.
+It exits 1 on any failure and reports recorded (non-`doc-`) fixtures per agent.
+`--help` prints each agent's registration.
+
+The shell rule evaluates only the command string and never executes it. Heredoc bodies are stripped before statements are
 split on newline, semicolon, `&&`, or `||`; pipes stay within their statement.
 
 A writing command needs a first-statement exact `cd` plus an absolute, `~`,
@@ -1418,9 +1461,10 @@ The hook reads no environment or Git and does not resolve symlinks. It cannot
 infer a cd removed by a harness; an absolute writer selector or file target
 survives that transformation. A denial is exit 2 and bounded stderr identifies
 the statement ordinal, classified verb and a working newline-cd or git -C retry.
-Empty, malformed, oversized, command-substituting, or otherwise
-unparseable input warns on stderr and allows with exit 0 because a PreToolUse
-parser may not convert uncertainty into an invented write classification.
+A command that is oversized, command-substituting, or otherwise unparseable by
+the shell rule warns on stderr and allows with exit 0 because the rule may not
+convert uncertainty into an invented write classification. Hook input the read
+layer cannot read is different: it is denied (above).
 
 An unquoted `>` or `>>` token is a write only when its next token names a file.
 A target beginning with `&` is descriptor duplication (`>&N` or `N>&M`), and
@@ -1626,6 +1670,8 @@ Responsibilities:
   evidence pinning, and closed-set per-fixture exit reconciliation.
 - `internal/hookcd`: bounded PreToolUse JSON decoding, heredoc and statement
   parsing, closed write-verb classification, and working-directory verdicts.
+- `internal/hookagent`: per-agent hook read and write layers, the shared
+  tool-call decision, fixture recording, and the fixture selftest.
 
 Domain packages must return typed results and errors. They must not depend on
 stdout, stderr, terminal formatting, or process exit codes.
@@ -2525,8 +2571,11 @@ checkout append is independently atomic; a later checkout failure does not
 roll back an already recorded note. No working-tree file is written.
 The success machine document is achta.journal-note.v1.
 
-`hook journal` consumes a bounded SessionStart JSON payload. Only compact and
-resume sources produce hookSpecificOutput.additionalContext. Input errors,
+`hook journal` consumes a bounded SessionStart JSON payload through the same
+`--agent` read layer. Compact and resume sources, and a session start from an
+agent that reports no source (agy), produce the brief in the agent's context
+output (table in 7.25); other sources produce nothing. An unknown `--agent`
+exits 2. Input errors,
 unavailable evidence and timeouts produce nothing and exit zero. All work is
 bounded to two seconds. This context is reported evidence, not new authority.
 The hook is opt-in; Achta never modifies harness settings.
