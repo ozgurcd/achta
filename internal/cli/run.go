@@ -67,19 +67,16 @@ func Run(args []string, stdout, stderr io.Writer, releaseVersion string) int {
 }
 
 func runWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer, releaseVersion string) int {
-	if len(args) >= 2 && args[0] == "hook" && args[1] == "journal" {
-		if len(args) != 2 {
-			return 0
-		}
-		return runJournalHook(stdin, stdout)
+	if len(args) >= 2 && args[0] == "hook" && hookJournalRequested(args[1:]) {
+		return runHookJournal(args[1:], stdin, stdout, stderr)
 	}
 	started := time.Now()
 	opts, command, rest, err := parseGlobal(args)
-	if command == "hook" && len(rest) > 0 && rest[0] == "journal" {
-		if err != nil || len(rest) != 1 {
+	if command == "hook" && hookJournalRequested(rest) {
+		if err != nil {
 			return 0
 		}
-		return runJournalHook(stdin, stdout)
+		return runHookJournal(rest, stdin, stdout, stderr)
 	}
 	if command == "gate" && err == nil {
 		if commandHelpRequested(rest) {
@@ -135,6 +132,9 @@ func dispatch(args []string, stdin io.Reader, stdout, stderr io.Writer, releaseV
 	if command == "policy" {
 		return runPolicy(rest, stdout, stderr, opts)
 	}
+	if command == "hook" {
+		return runHook(rest, stdin, stdout, stderr)
+	}
 	if command != "" && command != "help" && commandHelpRequested(rest) {
 		fmt.Fprint(stdout, helpText)
 		if len(rest) > 0 {
@@ -182,8 +182,6 @@ func dispatch(args []string, stdin io.Reader, stdout, stderr io.Writer, releaseV
 		return runLedger(rest, stdout, stderr, opts)
 	case "floor":
 		return runFloor(rest, stdout, stderr, opts)
-	case "hook":
-		return runHook(rest, stdin, stderr)
 	case "mirror":
 		return runMirror(rest, stdout, stderr, opts)
 	case "parts":
@@ -506,7 +504,7 @@ Commands:
   gate run --repo ABS [--json] -- COMMAND [ARG...] keep a private log and short summary
   journal brief --workspace ABS [--json] show live claims, evidence and recent notes
   journal note --slice NAME TEXT [--workspace ABS] record an owner answer in Git metadata
-  hook journal  add a brief on compact/resume; errors are silent and exit 0
+  hook journal [--agent AGENT] add a brief on compact/resume; errors are silent and exit 0
   version       report release and Go module versions
   capabilities report supported machine interfaces and operations
   claim take --repo ABS --slice NAME [--note TEXT] claim a checkout
@@ -523,7 +521,8 @@ Commands:
   ledger census recount a markdown ledger table against its totals and the files on disk
   ledger rows   enforce explicit state/prose marker relationships in markdown ledger rows
   floor census  recount a fenced completeness census against itself and rulefloor's covers map
-  hook cd       require an absolute working-directory selector for recognized Bash writes
+  hook cd [--agent AGENT] require an absolute working-directory selector for recognized shell writes;
+                achta hook --help prints each agent's registration
   mirror check  compare one master with mirrors and/or a recorded exact-byte SHA-256 digest
   parts lock    write the canonical versioned SHA-256 lock for direct .txt parts
   parts verify  compare every locked part and reject unlocked neighboring .txt files

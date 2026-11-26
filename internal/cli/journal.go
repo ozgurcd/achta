@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +13,7 @@ import (
 
 	"github.com/ozgurcd/achta/internal/claim"
 	"github.com/ozgurcd/achta/internal/gitstate"
+	"github.com/ozgurcd/achta/internal/hookagent"
 	"github.com/ozgurcd/achta/internal/safefile"
 	"github.com/ozgurcd/achta/internal/witness"
 )
@@ -344,7 +343,7 @@ func runJournal(args []string, stdout, stderr io.Writer, opts globalOptions) int
 
 // All work, including input reading, has a small wall bound. Only a completed
 // result is published, so errors and timeouts cannot emit partial context.
-func runJournalHook(stdin io.Reader, stdout io.Writer) int {
+func runJournalHook(agent hookagent.Agent, stdin io.Reader, stdout io.Writer) int {
 	done := make(chan string, 1)
 	go func() {
 		defer func() {
@@ -357,17 +356,14 @@ func runJournalHook(stdin io.Reader, stdout io.Writer) int {
 			done <- ""
 			return
 		}
-		var payload struct {
-			Source string `json:"source"`
-			CWD    string `json:"cwd"`
-		}
-		if json.Unmarshal(data, &payload) != nil || (payload.Source != "compact" && payload.Source != "resume") || !filepath.IsAbs(payload.CWD) {
+		event, err := hookagent.ReadSession(agent, data)
+		if err != nil || !hookagent.WantsContext(event) {
 			done <- ""
 			return
 		}
-		root := payload.CWD
+		root := event.CWD
 		// Discover the enclosing workspace marker without reading instruction files.
-		for dir := payload.CWD; ; dir = filepath.Dir(dir) {
+		for dir := event.CWD; ; dir = filepath.Dir(dir) {
 			if info, e := os.Stat(filepath.Join(dir, "wiki", "platform", "decisions.md")); e == nil && info.Mode().IsRegular() {
 				root = dir
 			}
@@ -380,12 +376,12 @@ func runJournalHook(stdin io.Reader, stdout io.Writer) int {
 			done <- ""
 			return
 		}
-		var out bytes.Buffer
-		if json.NewEncoder(&out).Encode(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "SessionStart", "additionalContext": journalText(doc)}}) != nil {
+		out, err := hookagent.ContextOutput(agent, journalText(doc))
+		if err != nil {
 			done <- ""
 			return
 		}
-		done <- out.String()
+		done <- string(out)
 	}()
 	select {
 	case result := <-done:

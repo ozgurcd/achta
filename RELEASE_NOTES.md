@@ -2,6 +2,22 @@
 
 Release changes are recorded under their exact version, newest first.
 
+## Unreleased
+
+`achta hook cd` and `achta hook journal` work with more coding agents:
+
+- `--agent claude|codex|opencode|agy` selects the agent's hook format. The
+  default is claude, so existing registrations keep working; an unknown agent
+  exits 2. The location rule and the journal rule are the same for every agent;
+- behaviour change: hook input that cannot be read (not JSON, no tool, or a
+  shell or write-capable tool without its command or path) is now denied, naming
+  the tool. A command the shell rule cannot parse still warns and allows;
+- `achta hook --help` prints the registration for each agent, `--record ABS_DIR`
+  saves one raw input as a fixture and allows, and `achta hook --selftest`
+  replays fixtures against the verdict table;
+- the codex format is unverified, and no agent has a recorded fixture yet:
+  record one session per agent before relying on codex, opencode or agy.
+
 ## v0.5.24 — 2026-11-11
 
 `witness summarize` now says which targets failed and which did not run, not

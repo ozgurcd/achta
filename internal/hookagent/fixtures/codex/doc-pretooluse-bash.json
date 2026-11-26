@@ -1,0 +1,1 @@
+{"session_id":"doc-session","transcript_path":"/home/doc/.codex/sessions/doc.jsonl","cwd":"/home/doc/project","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}

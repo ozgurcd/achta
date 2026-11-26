@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -41,8 +42,14 @@ func TestHookCDPreToolUseContract(t *testing.T) {
 			wantCode: 0,
 		},
 		{
-			name:       "unparseable warns open",
+			name:       "unparseable input denies closed",
 			payload:    `not json`,
+			wantCode:   2,
+			wantStderr: "cannot read the tool call",
+		},
+		{
+			name:       "unparseable command warns open",
+			payload:    `{"tool_input":{"command":"make 'verify"}}`,
 			wantCode:   0,
 			wantStderr: "WARNING",
 		},
@@ -100,5 +107,41 @@ func TestHookCDTracksAdvertisedAchtaWriters(t *testing.T) {
 				t.Fatalf("hook code = %d for advertised writer %q; stderr = %q", code, command.Name, diagnostics.String())
 			}
 		})
+	}
+}
+
+// The --agent, --record and --selftest surface of `achta hook`.
+func TestHookAgentCommandLine(t *testing.T) {
+	t.Parallel()
+
+	record := filepath.Join(t.TempDir(), "rec")
+	tests := []struct {
+		name   string
+		args   []string
+		input  string
+		code   int
+		stdout string
+		stderr string
+	}{
+		{name: "agy denies on stdout", args: []string{"hook", "cd", "--agent", "agy"}, input: `{"toolCall":{"name":"run_command","args":{"CommandLine":"make verify"}}}`, code: 0, stdout: `{"decision":"deny"`},
+		{name: "opencode allows a leading cd", args: []string{"hook", "cd", "--agent", "opencode"}, input: `{"tool":"bash","args":{"command":"cd /r && make verify"}}`, code: 0},
+		{name: "unknown agent refuses", args: []string{"hook", "cd", "--agent", "gemini"}, input: `{}`, code: 2, stderr: `unknown agent "gemini"`},
+		{name: "record allows without evaluating", args: []string{"hook", "cd", "--agent", "codex", "--record", record}, input: `{"tool_input":{"command":"make verify"}}`, code: 0},
+		{name: "selftest passes on documented samples", args: []string{"hook", "--selftest"}, code: 0, stdout: "PASS claude/"},
+		{name: "help prints registrations", args: []string{"hook", "--help"}, code: 0, stdout: "achta hook cd      [--agent AGENT]"},
+		{name: "missing subcommand refuses", args: []string{"hook"}, code: 2, stderr: "missing subcommand"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := runWithInput(test.args, strings.NewReader(test.input), &stdout, &stderr, testVersion)
+			if code != test.code || !strings.Contains(stdout.String(), test.stdout) || (test.stdout == "") != (stdout.Len() == 0) || !strings.Contains(stderr.String(), test.stderr) {
+				t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+			}
+		})
+	}
+	names, err := filepath.Glob(filepath.Join(record, "codex-*.json"))
+	if err != nil || len(names) != 1 {
+		t.Fatalf("recorded files %v %v", names, err)
 	}
 }
