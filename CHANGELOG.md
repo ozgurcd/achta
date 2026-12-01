@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.5.25 — 2026-12-01
 
 `achta hook cd` and `achta hook journal` take `--agent claude|codex|opencode|agy`
 (default claude, so existing registrations keep working; an unknown agent exits
