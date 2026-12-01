@@ -131,7 +131,7 @@ func TestJournalEvidenceAndWorktrees(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	doc, err := collectJournal(root, now)
+	doc, err := collectJournal(root, workspaceDecisions, now)
 	if err != nil {
 		t.Fatal(err)
 	}

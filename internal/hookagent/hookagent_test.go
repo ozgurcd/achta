@@ -3,6 +3,8 @@ package hookagent
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -188,17 +190,115 @@ func TestContextOutput(t *testing.T) {
 func TestSelftestReplaysDocumentedFixtures(t *testing.T) {
 	t.Parallel()
 
-	report := Selftest(DocumentedFixtures(), hookcd.Limits{})
+	report := Selftest(DocumentedFixtures(), hookcd.Limits{}, false)
 	if report.Failures != 0 {
 		t.Fatalf("selftest failures:\n%s", strings.Join(report.Lines, "\n"))
 	}
+	lines := strings.Join(report.Lines, "\n")
 	for _, agent := range Agents {
-		if !strings.Contains(strings.Join(report.Lines, "\n"), "PASS "+string(agent)+"/") {
-			t.Fatalf("no passing fixture for %s:\n%s", agent, strings.Join(report.Lines, "\n"))
+		if !strings.Contains(lines, "PASS "+string(agent)+"/") {
+			t.Fatalf("no passing fixture for %s:\n%s", agent, lines)
 		}
-		if report.Recorded[agent] != 0 {
-			t.Fatalf("documented samples counted as recorded for %s", agent)
+		if report.Recorded[agent] != 0 || report.Documented[agent] == 0 {
+			t.Fatalf("%s: documented=%d recorded=%d", agent, report.Documented[agent], report.Recorded[agent])
 		}
+		if !strings.Contains(lines, fmt.Sprintf("FIXTURES %s: %d documented, 0 recorded", agent, report.Documented[agent])) {
+			t.Fatalf("no per-agent count for %s:\n%s", agent, lines)
+		}
+	}
+}
+
+// TestSelftestStrict: --strict fails while an agent lacks a recorded fixture
+// and passes once every agent has one.
+func TestSelftestStrict(t *testing.T) {
+	t.Parallel()
+
+	if report := Selftest(DocumentedFixtures(), hookcd.Limits{}, true); report.Failures != len(Agents) {
+		t.Fatalf("strict on documented samples: failures=%d lines=%v", report.Failures, report.Lines)
+	}
+	dir := t.TempDir()
+	for _, agent := range Agents {
+		names, _ := fs.Glob(DocumentedFixtures(), string(agent)+"/doc-*.json")
+		data, err := fs.ReadFile(DocumentedFixtures(), names[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AddFixture(dir, agent, data, ""); err != nil {
+			t.Fatalf("%s: %v", agent, err)
+		}
+	}
+	if report := Selftest(os.DirFS(dir), hookcd.Limits{}, true); report.Failures != 0 {
+		t.Fatalf("strict with recorded fixtures: %v", report.Lines)
+	}
+}
+
+// TestAddFixture is the fixture-add table: refused recordings name the field,
+// accepted ones are scrubbed, neutral and private.
+func TestAddFixture(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, agent, raw string
+		refuse           string // non-empty: error must contain this
+		want             []string
+		absent           []string
+	}{
+		{name: "private key is refused, field named", agent: "claude",
+			raw:    `{"cwd":"/srv/x/app","tool_name":"Bash","tool_input":{"command":"echo '-----BEGIN OPENSSH PRIVATE KEY-----' > k"}}`,
+			refuse: "field tool_input.command still holds a secret pattern", absent: []string{"OPENSSH"}},
+		{name: "opaque token is refused", agent: "codex",
+			raw:    `{"cwd":"/srv/x/app","tool_name":"Bash","tool_input":{"command":"curl -d aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5bC7dE9 x"}}`,
+			refuse: "field tool_input.command still holds a secret pattern"},
+		{name: "unreadable input is refused", agent: "agy", raw: `{"toolCall":{"name":"run_command","args":{}}}`, refuse: "not a readable agy hook input"},
+		{name: "clean recording is accepted", agent: "claude",
+			raw:    `{"session_id":"s","cwd":"/srv/x/app","tool_name":"Bash","tool_input":{"command":"cd /srv/x/app/sub && GH_TOKEN=t1 git push /srv/x/apple"}}`,
+			want:   []string{`"cwd":"/work/repo"`, `cd /work/repo/sub`, `GH_TOKEN=[REDACTED]`, `/srv/x/apple`},
+			absent: []string{"t1 ", `"/srv/x/app"`}},
+		{name: "home path in a session start", agent: "agy",
+			raw:  `{"conversationId":"c","workspacePaths":["/home/u/w"],"transcriptPath":"/home/u/.t"}`,
+			want: []string{`"workspacePaths":["/work/repo"]`, `"transcriptPath":"/work/home/.t"`}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			dir := filepath.Join(t.TempDir(), "fixtures")
+			path, err := AddFixture(dir, Agent(test.agent), []byte(test.raw), "/home/u")
+			if test.refuse != "" {
+				if err == nil || !strings.Contains(err.Error(), test.refuse) {
+					t.Fatalf("err = %v, want %q", err, test.refuse)
+				}
+				for _, secret := range test.absent {
+					if strings.Contains(err.Error(), secret) {
+						t.Fatalf("error echoes %q", secret)
+					}
+				}
+				if entries, _ := os.ReadDir(filepath.Join(dir, test.agent)); len(entries) != 0 {
+					t.Fatal("refused recording was written")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, _ := os.ReadFile(path)
+			for _, fragment := range test.want {
+				if !strings.Contains(string(data), fragment) {
+					t.Fatalf("fixture lacks %q: %s", fragment, data)
+				}
+			}
+			for _, fragment := range test.absent {
+				if strings.Contains(string(data), fragment) {
+					t.Fatalf("fixture keeps %q: %s", fragment, data)
+				}
+			}
+			info, err := os.Stat(path)
+			if err != nil || info.Mode().Perm() != 0600 || !strings.HasPrefix(filepath.Base(path), test.agent+"-rec-") {
+				t.Fatalf("fixture %s mode %v", path, info.Mode().Perm())
+			}
+			if _, err := AddFixture(dir, Agent(test.agent), []byte(test.raw), "/home/u"); err == nil {
+				t.Fatal("duplicate fixture accepted")
+			}
+		})
 	}
 }
 
@@ -212,7 +312,7 @@ func TestSelftestReportsBrokenFixture(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "agy", "agy-1.json"), []byte(`{"toolCall":{"name":"run_command","args":{}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	report := Selftest(os.DirFS(dir), hookcd.Limits{})
+	report := Selftest(os.DirFS(dir), hookcd.Limits{}, false)
 	if report.Failures != 1 || report.Recorded[Agy] != 1 {
 		t.Fatalf("failures=%d recorded=%d lines=%v", report.Failures, report.Recorded[Agy], report.Lines)
 	}
@@ -296,11 +396,55 @@ func TestPrintConfig(t *testing.T) {
 			t.Fatalf("help lacks the %s registration", agent)
 		}
 	}
-	if !strings.Contains(help, "achta hook print-config --agent opencode > PROJECT/.opencode/plugins/achta.js") {
+	if !strings.Contains(help, "achta hook print-config --agent opencode > TARGET") {
 		t.Fatal("help lacks the opencode plugin step")
 	}
 	if _, err := PrintConfig("gemini"); err == nil {
 		t.Fatal("unknown agent printed")
+	}
+}
+
+// TestRegistrationTargets is one row per agent and scope, each confirmed
+// against the agent's documentation named in help.
+func TestRegistrationTargets(t *testing.T) {
+	t.Parallel()
+
+	help := Help()
+	tests := []struct {
+		agent  Agent
+		scope  Scope
+		target string
+		docs   string
+	}{
+		{Claude, ScopeProject, "PROJECT/.claude/settings.json (or PROJECT/.claude/settings.local.json)", "code.claude.com/docs/en/hooks"},
+		{Claude, ScopeUser, "~/.claude/settings.json", "code.claude.com/docs/en/settings"},
+		{Codex, ScopeProject, "PROJECT/.codex/hooks.json (loaded only for a trusted project)", "learn.chatgpt.com/docs/hooks"},
+		{Codex, ScopeUser, "$CODEX_HOME/hooks.json (default ~/.codex/hooks.json)", "learn.chatgpt.com/docs/hooks"},
+		{OpenCode, ScopeProject, "PROJECT/.opencode/plugins/achta.js", "opencode.ai/docs/plugins"},
+		{OpenCode, ScopeUser, "~/.config/opencode/plugins/achta.js", "opencode.ai/docs/build/plugins/server"},
+		{Agy, ScopeProject, "PROJECT/.agents/hooks.json", "antigravity.google/docs/hooks"},
+		{Agy, ScopeUser, "~/.gemini/config/hooks.json", "antigravity.google/docs/hooks"},
+	}
+	for _, test := range tests {
+		got, err := Target(test.agent, test.scope, "")
+		if err != nil || got != test.target {
+			t.Fatalf("%s %s: %q %v, want %q", test.agent, test.scope, got, err, test.target)
+		}
+		if !strings.Contains(help, test.target) || !strings.Contains(help, test.docs) {
+			t.Fatalf("help lacks %s %s target or source", test.agent, test.scope)
+		}
+	}
+	if got, err := Target(Agy, ScopeProject, "/srv/x/hooks.json"); err != nil || got != "/srv/x/hooks.json" {
+		t.Fatalf("--path target %q %v", got, err)
+	}
+	if _, err := Target(Agy, "", "rel/hooks.json"); err == nil {
+		t.Fatal("relative --path accepted")
+	}
+	if got, _ := Target(Codex, "", ""); !strings.Contains(got, "project: ") || !strings.Contains(got, "user: ") {
+		t.Fatalf("no scope lists both: %q", got)
+	}
+	if _, err := ParseScope("global"); err == nil {
+		t.Fatal("unknown scope accepted")
 	}
 }
 

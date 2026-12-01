@@ -1240,3 +1240,23 @@ human and machine version and capability fixtures; CHANGELOG and
 RELEASE_NOTES move the Unreleased section to v0.5.25. The newest tag on origin
 was v0.5.24. The owner merges and tags; the tag workflow publishes the
 Homebrew cask.
+
+## [2026-12-01] release | ACHTA-HOOK-AGENT-FOLLOWUP v0.5.26
+
+Close the remaining project-specific gaps in `achta hook`. Journal root: the
+built-in marker path is gone from the hook journal; the order is
+`--workspace`, `ACHTA_WORKSPACE`, the optional config file's
+`journal.workspace_marker` (outermost match), the nearest `.git` directory,
+the session directory; decisions come only from `--decisions`,
+`ACHTA_JOURNAL_DECISIONS` or `journal.decisions`, and a test row reproduces the
+old default by explicit settings. `journal brief` and `journal note` keep
+achta's wiki workspace convention. Fixtures: new `hook fixture add` re-scrubs,
+neutralizes session directories to `/work/repo`, refuses leftover secrets by
+field, and writes 0600 fixtures; `--selftest` reports documented and recorded
+counts per agent and `--strict` fails without a recorded fixture.
+Registration: `print-config --scope project|user` and `--path ABS`; help lists
+both locations per agent, re-confirmed against code.claude.com (hooks,
+settings), learn.chatgpt.com/docs/hooks, opencode.ai (plugins, build/plugins/
+server) and antigravity.google/docs/hooks. The guard test now also rejects
+project layouts in the hook files. Version, testVersion, PROJECT_SPEC status
+and the four exact fixtures advance to v0.5.26; the owner merges and tags.

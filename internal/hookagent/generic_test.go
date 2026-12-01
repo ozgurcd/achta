@@ -16,6 +16,11 @@ const guardFile = "generic_test.go"
 // forbiddenNames are adopting projects and owner-specific names (lower case).
 var forbiddenNames = []string{"identuum", "nuntius", "puiqu", "odemir"}
 
+// forbiddenLayouts are project directory layouts the hook code must not build
+// in. achta's own workspace commands (journal brief/note) keep theirs outside
+// the hook files.
+var forbiddenLayouts = []string{"wiki/platform", "wiki/repos", "decisions.md"}
+
 // userPath matches an absolute macOS or Linux user home path (where a path
 // starts, so /work/home/x is neutral) and its user.
 var userPath = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.~-])/(?:Users|home)/([^/\s"'\\` + "`" + `)]+)`)
@@ -49,8 +54,14 @@ func TestHookCodeIsGeneric(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"hook.go", "hook_test.go", "journal.go", "journal_test.go"} {
+	for _, name := range []string{"hook.go", "hook_test.go", "hookjournal.go", "hookjournal_test.go"} {
 		files = append(files, filepath.Join("..", "cli", name))
+	}
+	// The shared journal code is scanned for names and user paths only.
+	shared := map[string]bool{}
+	for _, name := range []string{"journal.go", "journal_test.go"} {
+		path := filepath.Join("..", "cli", name)
+		files, shared[path] = append(files, path), true
 	}
 	for _, path := range files {
 		data, err := os.ReadFile(path)
@@ -67,6 +78,11 @@ func TestHookCodeIsGeneric(t *testing.T) {
 		for _, name := range forbiddenNames {
 			if strings.Contains(lower, name) {
 				t.Errorf("%s names %q", source, name)
+			}
+		}
+		for _, layout := range forbiddenLayouts {
+			if !shared[source] && strings.Contains(text, layout) {
+				t.Errorf("%s builds in the project layout %q", source, layout)
 			}
 		}
 		for _, match := range userPath.FindAllStringSubmatch(text, -1) {

@@ -39,13 +39,17 @@ func hookLimits(stderr io.Writer) hookcd.Limits {
 
 type hookArgs struct {
 	sub      string
+	action   string // "add" for `fixture add`
+	file     string // the recording for `fixture add`
 	agent    hookagent.Agent
 	record   string
 	fixtures string
-	// workspace is the journal root (hook journal only); empty discovers it.
-	workspace string
-	selftest  bool
-	help      bool
+	journal  hookJournalOptions
+	scope    hookagent.Scope
+	path     string
+	selftest bool
+	strict   bool
+	help     bool
 }
 
 // parseHookArgs reads `hook` arguments in any order. It keeps parsing after
@@ -70,42 +74,69 @@ func parseHookArgs(args []string) (hookArgs, error) {
 		*i++
 		return args[*i]
 	}
+	flag := func(arg, name string) bool { return arg == name || strings.HasPrefix(arg, name+"=") }
+	used := map[string]bool{}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
-		case arg == "--agent" || strings.HasPrefix(arg, "--agent="):
+		case flag(arg, "--agent"):
 			agent, err := hookagent.Parse(value(&i, "--agent"))
 			if err != nil {
 				keep(err)
 			}
 			parsed.agent = agent
-		case arg == "--record" || strings.HasPrefix(arg, "--record="):
+		case flag(arg, "--record"):
 			parsed.record = value(&i, "--record")
-		case arg == "--fixtures" || strings.HasPrefix(arg, "--fixtures="):
+		case flag(arg, "--fixtures"):
 			parsed.fixtures = value(&i, "--fixtures")
-		case arg == "--workspace" || strings.HasPrefix(arg, "--workspace="):
-			parsed.workspace = value(&i, "--workspace")
+		case flag(arg, "--workspace"):
+			parsed.journal.workspace, used["journal"] = value(&i, "--workspace"), true
+		case flag(arg, "--decisions"):
+			parsed.journal.decisions, used["journal"] = value(&i, "--decisions"), true
+		case flag(arg, "--config"):
+			parsed.journal.config, used["journal"] = value(&i, "--config"), true
+		case flag(arg, "--scope"):
+			scope, err := hookagent.ParseScope(value(&i, "--scope"))
+			if err != nil {
+				keep(err)
+			}
+			parsed.scope, used["print-config"] = scope, true
+		case flag(arg, "--path"):
+			parsed.path, used["print-config"] = value(&i, "--path"), true
 		case arg == "--selftest":
 			parsed.selftest = true
+		case arg == "--strict":
+			parsed.strict = true
 		case arg == "--help" || arg == "-h":
 			parsed.help = true
-		case (arg == "cd" || arg == "journal" || arg == "print-config") && parsed.sub == "":
+		case (arg == "cd" || arg == "journal" || arg == "print-config" || arg == "fixture") && parsed.sub == "":
 			parsed.sub = arg
+		case parsed.sub == "fixture" && parsed.action == "" && arg == "add":
+			parsed.action = arg
+		case parsed.sub == "fixture" && parsed.action == "add" && parsed.file == "" && !strings.HasPrefix(arg, "-"):
+			parsed.file = arg
 		default:
 			keep(fmt.Errorf("unexpected argument %q", arg))
 		}
 	}
-	if first == nil && parsed.selftest && (parsed.sub != "" || parsed.record != "") {
+	if first != nil {
+		return parsed, first
+	}
+	switch {
+	case parsed.selftest && (parsed.sub != "" || parsed.record != ""):
 		first = errors.New("--selftest takes no subcommand and no --record")
-	}
-	if first == nil && parsed.fixtures != "" && !parsed.selftest {
-		first = errors.New("--fixtures requires --selftest")
-	}
-	if first == nil && parsed.workspace != "" && (parsed.sub != "journal" || !filepath.IsAbs(parsed.workspace)) {
-		first = errors.New("--workspace requires hook journal and an absolute directory")
-	}
-	if first == nil && parsed.sub == "print-config" && parsed.record != "" {
+	case parsed.strict && !parsed.selftest:
+		first = errors.New("--strict requires --selftest")
+	case parsed.fixtures != "" && !parsed.selftest && parsed.sub != "fixture":
+		first = errors.New("--fixtures requires --selftest or fixture add")
+	case used["journal"] && parsed.sub != "journal":
+		first = errors.New("--workspace, --decisions and --config require hook journal")
+	case used["print-config"] && parsed.sub != "print-config":
+		first = errors.New("--scope and --path require print-config")
+	case parsed.sub == "print-config" && parsed.record != "":
 		first = errors.New("print-config takes no --record")
+	case parsed.sub == "fixture" && !parsed.help && (parsed.action != "add" || parsed.file == "" || parsed.fixtures == "" || parsed.record != ""):
+		first = errors.New("usage: achta hook fixture add --agent AGENT --fixtures ABS_DIR FILE")
 	}
 	return parsed, first
 }
@@ -148,7 +179,34 @@ func runHookJournal(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	if parsed.record != "" {
 		return recordHookInput(parsed, stdin, stderr)
 	}
-	return runJournalHook(parsed.agent, parsed.workspace, stdin, stdout)
+	return runJournalHook(parsed.agent, parsed.journal, stdin, stdout)
+}
+
+// addHookFixture runs `hook fixture add`.
+func addHookFixture(parsed hookArgs, stdout, stderr io.Writer) int {
+	if !filepath.IsAbs(parsed.fixtures) {
+		fmt.Fprintln(stderr, "achta hook: --fixtures requires an absolute directory")
+		return 2
+	}
+	file, err := os.Open(parsed.file)
+	if err != nil {
+		fmt.Fprintln(stderr, "achta hook: cannot open the recording")
+		return 2
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, hookagent.MaxInput+1))
+	_ = file.Close()
+	if err != nil {
+		fmt.Fprintln(stderr, "achta hook: cannot read the recording")
+		return 2
+	}
+	home, _ := os.UserHomeDir()
+	path, err := hookagent.AddFixture(parsed.fixtures, parsed.agent, raw, home)
+	if err != nil {
+		fmt.Fprintf(stderr, "achta hook: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, path)
+	return 0
 }
 
 func runHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -171,7 +229,7 @@ func runHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 			fixtures = os.DirFS(parsed.fixtures)
 		}
-		report := hookagent.Selftest(fixtures, hookLimits(stderr))
+		report := hookagent.Selftest(fixtures, hookLimits(stderr), parsed.strict)
 		for _, line := range report.Lines {
 			fmt.Fprintln(stdout, line)
 		}
@@ -181,20 +239,26 @@ func runHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stdout, "selftest: OK")
 		return 0
+	case parsed.sub == "fixture":
+		return addHookFixture(parsed, stdout, stderr)
 	case parsed.sub == "print-config":
 		text, err := hookagent.PrintConfig(parsed.agent)
-		if err != nil {
-			fmt.Fprintf(stderr, "achta hook: %v\n", err)
-			return 2
+		if err == nil {
+			var target string
+			if target, err = hookagent.Target(parsed.agent, parsed.scope, parsed.path); err == nil {
+				fmt.Fprint(stdout, text)
+				fmt.Fprintf(stderr, "achta hook: target %s\n", target)
+				return 0
+			}
 		}
-		fmt.Fprint(stdout, text)
-		return 0
+		fmt.Fprintf(stderr, "achta hook: %v\n", err)
+		return 2
 	case parsed.record != "":
 		return recordHookInput(parsed, stdin, stderr)
 	case parsed.sub == "journal":
 		return runHookJournal(args, stdin, stdout, stderr)
 	case parsed.sub != "cd":
-		fmt.Fprintln(stderr, "achta hook: missing subcommand cd or journal (see achta hook --help)")
+		fmt.Fprintln(stderr, "achta hook: missing subcommand cd, journal, fixture or print-config (see achta hook --help)")
 		return 2
 	}
 	payload, err := io.ReadAll(io.LimitReader(stdin, hookagent.MaxInput+1))
