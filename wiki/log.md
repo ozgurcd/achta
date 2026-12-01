@@ -1229,3 +1229,14 @@ the journal root. Documented samples and hookcd tests use neutral paths
 (`/work/repo`, `/work/home`), and a guard test keeps project names and user
 paths out of the hook code, fixtures, template and help. Still no recorded
 fixture for any agent.
+
+## [2026-12-01] release | ACHTA-HOOK-AGENT v0.5.25 prep
+
+Prepare v0.5.25 for the agent hooks (`hook cd` and `hook journal` with
+`--agent claude|codex|opencode|agy`, `hook print-config`, the shipped opencode
+plugin, scrubbed `--record`, `hook journal --workspace`). Update the source
+Version, CLI testVersion, the PROJECT_SPEC status line and the four exact
+human and machine version and capability fixtures; CHANGELOG and
+RELEASE_NOTES move the Unreleased section to v0.5.25. The newest tag on origin
+was v0.5.24. The owner merges and tags; the tag workflow publishes the
+Homebrew cask.
