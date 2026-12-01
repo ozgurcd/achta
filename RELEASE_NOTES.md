@@ -2,6 +2,25 @@
 
 Release changes are recorded under their exact version, newest first.
 
+## v0.5.26 — 2026-12-01
+
+`achta hook` is fully project-agnostic:
+
+- `achta hook journal` finds its root from `--workspace`, `ACHTA_WORKSPACE`, a
+  marker named in an optional `.achta-hook.json`, or the git top-level of the
+  session directory; the decision file is a setting too (`--decisions`,
+  `ACHTA_JOURNAL_DECISIONS`, `journal.decisions`). Behaviour change: with no
+  settings, no decision file is read; `achta hook --help` shows the order and
+  how to reproduce the earlier default;
+- `achta hook fixture add --agent AGENT --fixtures ABS_DIR FILE` turns a
+  recording into a scrubbed fixture and refuses one that still holds a secret,
+  naming the field;
+- `achta hook --selftest` shows documented and recorded fixtures per agent;
+  `--strict` fails while an agent has no recorded fixture;
+- `achta hook print-config` takes `--scope project|user` or `--path ABS`;
+  `--help` lists both locations for every agent with the documentation they
+  were confirmed from.
+
 ## v0.5.25 — 2026-12-01
 
 `achta hook cd` and `achta hook journal` work with more coding agents:

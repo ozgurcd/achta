@@ -13,7 +13,6 @@ import (
 
 	"github.com/ozgurcd/achta/internal/claim"
 	"github.com/ozgurcd/achta/internal/gitstate"
-	"github.com/ozgurcd/achta/internal/hookagent"
 	"github.com/ozgurcd/achta/internal/safefile"
 	"github.com/ozgurcd/achta/internal/witness"
 )
@@ -49,6 +48,11 @@ type journalBrief struct {
 	Decisions     []string      `json:"decisions_today"`
 }
 
+// workspaceDecisions is achta's wiki workspace decision register (see
+// workspace.Resolve). `journal brief` and `journal note` use it; `hook journal`
+// does not (its decision file is a caller setting).
+const workspaceDecisions = "wiki/platform/decisions.md"
+
 // journalRoot uses the existing wiki workspace convention only for automatic
 // discovery. Explicit roots need not contain a wiki (including fixture roots).
 func journalRoot(root string) (string, error) {
@@ -59,7 +63,7 @@ func journalRoot(root string) (string, error) {
 		}
 		root = ws.Root
 		for dir := filepath.Dir(root); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
-			if info, err := os.Stat(filepath.Join(dir, "wiki", "platform", "decisions.md")); err == nil && info.Mode().IsRegular() {
+			if info, err := os.Stat(filepath.Join(dir, filepath.FromSlash(workspaceDecisions))); err == nil && info.Mode().IsRegular() {
 				root = dir
 			}
 		}
@@ -108,7 +112,9 @@ func journalRepos(root string, now time.Time) ([]journalRepo, error) {
 	return result, nil
 }
 
-func collectJournal(root string, now time.Time) (journalBrief, error) {
+// collectJournal reads the brief under root. decisions is the decision file
+// relative to root; empty reads none.
+func collectJournal(root, decisions string, now time.Time) (journalBrief, error) {
 	doc := journalBrief{SchemaVersion: journalSchema, Decisions: []string{}}
 	repos, err := journalRepos(root, now)
 	if err != nil {
@@ -157,8 +163,11 @@ func collectJournal(root string, now time.Time) (journalBrief, error) {
 		r.Notes = notes
 	}
 	doc.Repositories = repos
+	if decisions == "" {
+		return doc, nil
+	}
 	// Only decision identifiers and dates are extracted; prose never leaves the file.
-	path := filepath.Join(root, "wiki", "platform", "decisions.md")
+	path := filepath.Join(root, filepath.FromSlash(decisions))
 	if snap, e := safefile.Read(root, path, 16<<20); e == nil {
 		heading := regexp.MustCompile(`^### ([A-Z][A-Z0-9]*-[0-9]+)\b.*\(` + now.UTC().Format("2006-01-02") + `\)$`)
 		for _, line := range strings.Split(string(snap.Data), "\n") {
@@ -302,7 +311,7 @@ func runJournal(args []string, stdout, stderr io.Writer, opts globalOptions) int
 		if set.NArg() != 0 || *slice != "" {
 			return fail()
 		}
-		doc, err := collectJournal(workspace, now)
+		doc, err := collectJournal(workspace, workspaceDecisions, now)
 		if err != nil {
 			return fail()
 		}
@@ -338,59 +347,5 @@ func runJournal(args []string, stdout, stderr io.Writer, opts globalOptions) int
 		}{journalNoteSchema, count})
 	}
 	fmt.Fprintf(stdout, "journal note recorded in %d claimed checkout(s)\n", count)
-	return 0
-}
-
-// All work, including input reading, has a small wall bound. Only a completed
-// result is published, so errors and timeouts cannot emit partial context.
-// A non-empty workspace (absolute, from --workspace) replaces discovery.
-func runJournalHook(agent hookagent.Agent, workspace string, stdin io.Reader, stdout io.Writer) int {
-	done := make(chan string, 1)
-	go func() {
-		defer func() {
-			if recover() != nil {
-				done <- ""
-			}
-		}()
-		data, err := io.ReadAll(io.LimitReader(stdin, 65537))
-		if err != nil || len(data) > 65536 {
-			done <- ""
-			return
-		}
-		event, err := hookagent.ReadSession(agent, data)
-		if err != nil || !hookagent.WantsContext(event) {
-			done <- ""
-			return
-		}
-		root := workspace
-		if root == "" {
-			root = event.CWD
-			// Discover the enclosing workspace marker without reading instruction files.
-			for dir := event.CWD; ; dir = filepath.Dir(dir) {
-				if info, e := os.Stat(filepath.Join(dir, "wiki", "platform", "decisions.md")); e == nil && info.Mode().IsRegular() {
-					root = dir
-				}
-				if filepath.Dir(dir) == dir {
-					break
-				}
-			}
-		}
-		doc, err := collectJournal(root, time.Now())
-		if err != nil {
-			done <- ""
-			return
-		}
-		out, err := hookagent.ContextOutput(agent, journalText(doc))
-		if err != nil {
-			done <- ""
-			return
-		}
-		done <- string(out)
-	}()
-	select {
-	case result := <-done:
-		fmt.Fprint(stdout, result)
-	case <-time.After(2 * time.Second):
-	}
 	return 0
 }

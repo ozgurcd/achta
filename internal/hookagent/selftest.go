@@ -32,17 +32,19 @@ func DocumentedFixtures() fs.FS {
 type SelftestReport struct {
 	Lines    []string
 	Failures int
-	// Recorded counts fixtures per agent that are not documented samples
-	// (names not starting with "doc-").
-	Recorded map[Agent]int
+	// Documented counts samples written from documentation (names starting
+	// with "doc-"); Recorded counts every other fixture, per agent.
+	Documented map[Agent]int
+	Recorded   map[Agent]int
 }
 
 // Selftest replays every <agent>/*.json fixture. A PreToolUse shell fixture is
 // replayed once per hookcd.VerdictTable row with the row's command substituted
 // into the agent's command field, through read, decide and write. Other tool
-// fixtures must read; session fixtures must read and produce context.
-func Selftest(fsys fs.FS, limits hookcd.Limits) SelftestReport {
-	report := SelftestReport{Recorded: map[Agent]int{}}
+// fixtures must read; session fixtures must read and produce context. With
+// strict, an agent without a recorded fixture is a failure.
+func Selftest(fsys fs.FS, limits hookcd.Limits, strict bool) SelftestReport {
+	report := SelftestReport{Documented: map[Agent]int{}, Recorded: map[Agent]int{}}
 	fail := func(format string, args ...any) {
 		report.Failures++
 		report.Lines = append(report.Lines, "FAIL "+fmt.Sprintf(format, args...))
@@ -55,7 +57,9 @@ func Selftest(fsys fs.FS, limits hookcd.Limits) SelftestReport {
 		}
 		sort.Strings(names)
 		for _, name := range names {
-			if !strings.HasPrefix(path.Base(name), "doc-") {
+			if strings.HasPrefix(path.Base(name), "doc-") {
+				report.Documented[agent]++
+			} else {
 				report.Recorded[agent]++
 			}
 			data, err := fs.ReadFile(fsys, name)
@@ -93,7 +97,14 @@ func Selftest(fsys fs.FS, limits hookcd.Limits) SelftestReport {
 		}
 	}
 	for _, agent := range Agents {
-		report.Lines = append(report.Lines, fmt.Sprintf("FIXTURES %s: %d recorded", agent, report.Recorded[agent]))
+		report.Lines = append(report.Lines, fmt.Sprintf("FIXTURES %s: %d documented, %d recorded", agent, report.Documented[agent], report.Recorded[agent]))
+	}
+	if strict {
+		for _, agent := range Agents {
+			if report.Recorded[agent] == 0 {
+				fail("%s: no recorded fixture (--strict)", agent)
+			}
+		}
 	}
 	return report
 }

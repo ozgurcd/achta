@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.5.26 — 2026-12-01
+
+`achta hook journal` no longer builds in a project file path to find its root.
+The root is `--workspace ABS`, else `ACHTA_WORKSPACE`, else a
+`journal.workspace_marker` from an optional project config file
+(`--config ABS`, `ACHTA_HOOK_CONFIG` or `.achta-hook.json` at the git
+top-level), else the git top-level of the session directory, else the session
+directory; today's decision IDs are read only from `--decisions REL`,
+`ACHTA_JOURNAL_DECISIONS` or `journal.decisions`. Behaviour change: without
+settings, the hook journal reads no decision file and stops at the git
+top-level; the earlier default is reproduced by setting both config fields to
+the old marker file. New `achta hook fixture add --agent AGENT --fixtures
+ABS_DIR FILE` re-scrubs a recording, replaces its session directory with
+`/work/repo`, refuses it while a field still holds a secret (naming the field)
+and writes a 0600 fixture. `--selftest` reports documented and recorded
+fixtures per agent, and `--strict` fails while an agent has no recorded one.
+`print-config` takes `--scope project|user` and `--path ABS`, writes the
+content to stdout and the target to stderr; `--help` lists both locations and
+the confirmed documentation for every agent.
+
 ## v0.5.25 — 2026-12-01
 
 `achta hook cd` and `achta hook journal` take `--agent claude|codex|opencode|agy`

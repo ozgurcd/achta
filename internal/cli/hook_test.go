@@ -115,6 +115,11 @@ func TestHookAgentCommandLine(t *testing.T) {
 	t.Parallel()
 
 	record := filepath.Join(t.TempDir(), "rec")
+	fixtures := filepath.Join(t.TempDir(), "fixtures")
+	recording := filepath.Join(t.TempDir(), "codex-recording.json")
+	writeTestFile(t, recording, `{"session_id":"s","cwd":"/srv/x/app","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}`)
+	secret := filepath.Join(t.TempDir(), "codex-secret.json")
+	writeTestFile(t, secret, `{"cwd":"/srv/x/app","tool_name":"Bash","tool_input":{"command":"echo -----BEGIN RSA PRIVATE KEY-----"}}`)
 	tests := []struct {
 		name   string
 		args   []string
@@ -134,7 +139,18 @@ func TestHookAgentCommandLine(t *testing.T) {
 		{name: "print-config prints the codex block", args: []string{"hook", "print-config", "--agent", "codex"}, code: 0, stdout: "achta hook cd --agent codex"},
 		{name: "print-config prints the opencode plugin", args: []string{"hook", "print-config", "--agent", "opencode"}, code: 0, stdout: `ctx.tool.hook("execute.before"`},
 		{name: "print-config refuses an unknown agent", args: []string{"hook", "print-config", "--agent", "gemini"}, code: 2, stderr: `unknown agent "gemini"`},
-		{name: "workspace only on journal", args: []string{"hook", "cd", "--workspace", "/r"}, input: `{}`, code: 2, stderr: "--workspace requires hook journal"},
+		{name: "workspace only on journal", args: []string{"hook", "cd", "--workspace", "/r"}, input: `{}`, code: 2, stderr: "--workspace, --decisions and --config require hook journal"},
+		{name: "print-config user scope names the user target", args: []string{"hook", "print-config", "--agent", "agy", "--scope", "user"}, code: 0, stdout: `"achta-cd"`, stderr: "target ~/.gemini/config/hooks.json"},
+		{name: "print-config project scope", args: []string{"hook", "print-config", "--agent", "claude", "--scope", "project"}, code: 0, stdout: `"PreToolUse"`, stderr: "target PROJECT/.claude/settings.json"},
+		{name: "print-config --path names any target", args: []string{"hook", "print-config", "--agent", "codex", "--path", "/srv/x/hooks.json"}, code: 0, stdout: `"^Bash$"`, stderr: "target /srv/x/hooks.json"},
+		{name: "print-config refuses a relative --path", args: []string{"hook", "print-config", "--agent", "codex", "--path", "x.json"}, code: 2, stderr: "--path must be absolute"},
+		{name: "print-config refuses an unknown scope", args: []string{"hook", "print-config", "--scope", "global"}, code: 2, stderr: `unknown scope "global"`},
+		{name: "scope only on print-config", args: []string{"hook", "cd", "--scope", "user"}, input: `{}`, code: 2, stderr: "--scope and --path require print-config"},
+		{name: "strict selftest fails without recorded fixtures", args: []string{"hook", "--selftest", "--strict"}, code: 1, stdout: "no recorded fixture (--strict)"},
+		{name: "strict needs selftest", args: []string{"hook", "cd", "--strict"}, input: `{}`, code: 2, stderr: "--strict requires --selftest"},
+		{name: "fixture add accepts a clean recording", args: []string{"hook", "fixture", "add", "--agent", "codex", "--fixtures", fixtures, recording}, code: 0, stdout: filepath.Join(fixtures, "codex", "codex-rec-")},
+		{name: "fixture add needs --fixtures", args: []string{"hook", "fixture", "add", "--agent", "codex", recording}, code: 2, stderr: "usage: achta hook fixture add"},
+		{name: "fixture add refuses a secret, naming the field", args: []string{"hook", "fixture", "add", "--agent", "codex", "--fixtures", fixtures, secret}, code: 1, stderr: "field tool_input.command still holds a secret pattern"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -1,6 +1,6 @@
 # Achta Project Specification
 
-Status: v0.5.25 release specification; authorized future scope in §3.1 is not shipped
+Status: v0.5.26 release specification; authorized future scope in §3.1 is not shipped
 
 Project name: Achta
 
@@ -1389,18 +1389,22 @@ workspace-confined, invokes neither shell nor Git, and writes nothing.
 
 ```text
 achta hook cd      [--agent claude|codex|opencode|agy] [--record ABS_DIR]
-achta hook journal [--agent claude|codex|opencode|agy] [--record ABS_DIR] [--workspace ABS]
+achta hook journal [--agent claude|codex|opencode|agy] [--record ABS_DIR]
+                   [--workspace ABS] [--decisions REL] [--config ABS]
 achta hook --record ABS_DIR [--agent AGENT]
-achta hook --selftest [--fixtures ABS_DIR]
-achta hook print-config --agent AGENT
+achta hook fixture add --agent AGENT --fixtures ABS_DIR FILE
+achta hook --selftest [--fixtures ABS_DIR] [--strict]
+achta hook print-config --agent AGENT [--scope project|user] [--path ABS]
 achta hook --help
 ```
 
 Achta's hooks are project-agnostic: no code, test, fixture, template, help
-text or default names an adopting project, repository, user or home directory
-(a test enforces this for the hook packages). Project settings come only from
-flags (`--workspace`, the `ACHTA_HOOK_CD_MAX_*` limits); without them the
-generic defaults apply.
+text or default names an adopting project, repository, directory layout, user
+or home directory (a test enforces this for the hook files). Project settings
+come only from flags, environment variables (`ACHTA_WORKSPACE`,
+`ACHTA_JOURNAL_DECISIONS`, `ACHTA_HOOK_CONFIG`, the `ACHTA_HOOK_CD_MAX_*`
+limits) or the optional project config file; without them the generic
+defaults apply.
 
 `hook cd` is workspace-independent and reads one bounded PreToolUse JSON
 document from stdin. It is three layers (`internal/hookagent`): a per-agent
@@ -1452,15 +1456,46 @@ values under secret-named keys (token, secret, password, cookie, credential,
 auth, API or private key) become `[REDACTED]`, secret-shaped text (bearer
 values, `NAME=value` with a secret name, common token prefixes, JWTs) is
 redacted, and the home directory and any `/Users/NAME` or `/home/NAME` path
-become `/work/home`. `--selftest` replays
-`ABS_DIR/<agent>/*.json`, or the built-in documented samples: each shell
-fixture is replayed once per committed verdict-table row with the row's command
-substituted into the agent's command field, through read, decide and write;
-other tool fixtures must read; session fixtures must read and produce context.
-It exits 1 on any failure and reports recorded (non-`doc-`) fixtures per agent.
-`--help` prints each agent's registration with `PROJECT` as the placeholder
-root; `print-config --agent AGENT` prints one of them (for opencode, the
-plugin file itself).
+become `/work/home`.
+
+`fixture add --agent AGENT --fixtures ABS_DIR FILE` turns one recording into a
+fixture: it re-scrubs it as above, replaces every session directory the read
+layer reports (cwd, workdir, directory, workspace paths) with `/work/repo` at
+path boundaries, and refuses the recording (exit 1, nothing written) when the
+agent's read layer cannot read it or when a field still holds a secret-named
+value, a secret shape (including private key blocks, cloud and registry token
+prefixes, and 40+ character tokens mixing upper case, lower case and digits)
+or a user home path; the message names the field, never the value. It writes
+`ABS_DIR/<agent>/<agent>-rec-<digest>.json` (directories 0700, file 0600,
+created exclusively).
+
+`--selftest` replays `ABS_DIR/<agent>/*.json`, or the built-in documented
+samples: each shell fixture is replayed once per committed verdict-table row
+with the row's command substituted into the agent's command field, through
+read, decide and write; other tool fixtures must read; session fixtures must
+read and produce context. It reports `FIXTURES <agent>: N documented, M
+recorded` (documented samples are named `doc-*`) and exits 1 on any failure;
+`--strict` also fails for each agent with no recorded fixture.
+
+A project records one session per agent: register the hook with
+`--record ABS_DIR` added (for example `achta hook cd --agent codex --record
+ABS_DIR`), run a short session that uses the shell tool and a write tool and
+resumes once, run `achta hook fixture add --agent AGENT --fixtures FIXDIR
+ABS_DIR/<file>` for each recording, replay with `achta hook --selftest
+--fixtures FIXDIR --strict`, then remove `--record` from the registration.
+
+`--help` lists, for each agent, the project and the user location, the
+documentation they were confirmed from, and the content to install, preferring
+neither location. `print-config --agent AGENT` writes the content to stdout
+(for opencode, the plugin file itself) and its target to stderr: the
+`--scope project|user` location, the `--path ABS` given, or both locations.
+
+| Agent | Project | User | Source |
+|---|---|---|---|
+| claude | `PROJECT/.claude/settings.json` (or `.claude/settings.local.json`) | `~/.claude/settings.json` | code.claude.com/docs/en/hooks, code.claude.com/docs/en/settings |
+| codex | `PROJECT/.codex/hooks.json` (trusted projects only) | `$CODEX_HOME/hooks.json`, default `~/.codex/hooks.json` | learn.chatgpt.com/docs/hooks |
+| opencode | `PROJECT/.opencode/plugins/achta.js` | `~/.config/opencode/plugins/achta.js` | opencode.ai/docs/plugins, opencode.ai/docs/build/plugins/server |
+| agy | `PROJECT/.agents/hooks.json` | `~/.gemini/config/hooks.json` | antigravity.google/docs/hooks |
 
 The shell rule evaluates only the command string and never executes it. Heredoc bodies are stripped before statements are
 split on newline, semicolon, `&&`, or `||`; pipes stay within their statement.
@@ -2600,10 +2635,22 @@ The success machine document is achta.journal-note.v1.
 `hook journal` consumes a bounded SessionStart JSON payload through the same
 `--agent` read layer. Compact and resume sources, and a session start from an
 agent that reports no source (agy), produce the brief in the agent's context
-output (table in 7.25); other sources produce nothing. The brief's root is
-`--workspace ABS` when given; otherwise the outermost directory above the
-session directory holding wiki/platform/decisions.md, else the session
-directory. A relative `--workspace` produces nothing. An unknown `--agent`
+output (table in 7.25); other sources produce nothing. The hook journal builds
+in no project layout. Its root is, first match wins: `--workspace ABS`;
+`ACHTA_WORKSPACE`; the config file's `journal.workspace_marker` (the outermost
+directory at or above the session directory containing that relative path);
+the nearest directory at or above the session directory containing `.git`;
+the session directory. Today's decision IDs come from `--decisions REL`, else
+`ACHTA_JOURNAL_DECISIONS`, else the config file's `journal.decisions` (relative
+to the root); with none, no decision file is read. The optional config file is
+`--config ABS`, else `ACHTA_HOOK_CONFIG`, else `.achta-hook.json` in the
+`.git` directory step's result (or the session directory), with the closed
+shape `{"journal":{"workspace_marker":"REL","decisions":"REL"}}`. A relative
+workspace, a path that leaves its base, an unknown config field or a missing
+explicit config produces nothing. The earlier built-in default (the outermost
+directory holding a marker file, decisions read from that file) is reproduced
+by setting both config fields to that file. `journal brief` and `journal note`
+keep the wiki workspace discovery above. An unknown `--agent`
 exits 2. Input errors,
 unavailable evidence and timeouts produce nothing and exit zero. All work is
 bounded to two seconds. This context is reported evidence, not new authority.
