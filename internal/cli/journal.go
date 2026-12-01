@@ -343,7 +343,8 @@ func runJournal(args []string, stdout, stderr io.Writer, opts globalOptions) int
 
 // All work, including input reading, has a small wall bound. Only a completed
 // result is published, so errors and timeouts cannot emit partial context.
-func runJournalHook(agent hookagent.Agent, stdin io.Reader, stdout io.Writer) int {
+// A non-empty workspace (absolute, from --workspace) replaces discovery.
+func runJournalHook(agent hookagent.Agent, workspace string, stdin io.Reader, stdout io.Writer) int {
 	done := make(chan string, 1)
 	go func() {
 		defer func() {
@@ -361,14 +362,17 @@ func runJournalHook(agent hookagent.Agent, stdin io.Reader, stdout io.Writer) in
 			done <- ""
 			return
 		}
-		root := event.CWD
-		// Discover the enclosing workspace marker without reading instruction files.
-		for dir := event.CWD; ; dir = filepath.Dir(dir) {
-			if info, e := os.Stat(filepath.Join(dir, "wiki", "platform", "decisions.md")); e == nil && info.Mode().IsRegular() {
-				root = dir
-			}
-			if filepath.Dir(dir) == dir {
-				break
+		root := workspace
+		if root == "" {
+			root = event.CWD
+			// Discover the enclosing workspace marker without reading instruction files.
+			for dir := event.CWD; ; dir = filepath.Dir(dir) {
+				if info, e := os.Stat(filepath.Join(dir, "wiki", "platform", "decisions.md")); e == nil && info.Mode().IsRegular() {
+					root = dir
+				}
+				if filepath.Dir(dir) == dir {
+					break
+				}
 			}
 		}
 		doc, err := collectJournal(root, time.Now())

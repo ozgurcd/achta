@@ -42,8 +42,10 @@ type hookArgs struct {
 	agent    hookagent.Agent
 	record   string
 	fixtures string
-	selftest bool
-	help     bool
+	// workspace is the journal root (hook journal only); empty discovers it.
+	workspace string
+	selftest  bool
+	help      bool
 }
 
 // parseHookArgs reads `hook` arguments in any order. It keeps parsing after
@@ -81,11 +83,13 @@ func parseHookArgs(args []string) (hookArgs, error) {
 			parsed.record = value(&i, "--record")
 		case arg == "--fixtures" || strings.HasPrefix(arg, "--fixtures="):
 			parsed.fixtures = value(&i, "--fixtures")
+		case arg == "--workspace" || strings.HasPrefix(arg, "--workspace="):
+			parsed.workspace = value(&i, "--workspace")
 		case arg == "--selftest":
 			parsed.selftest = true
 		case arg == "--help" || arg == "-h":
 			parsed.help = true
-		case (arg == "cd" || arg == "journal") && parsed.sub == "":
+		case (arg == "cd" || arg == "journal" || arg == "print-config") && parsed.sub == "":
 			parsed.sub = arg
 		default:
 			keep(fmt.Errorf("unexpected argument %q", arg))
@@ -96,6 +100,12 @@ func parseHookArgs(args []string) (hookArgs, error) {
 	}
 	if first == nil && parsed.fixtures != "" && !parsed.selftest {
 		first = errors.New("--fixtures requires --selftest")
+	}
+	if first == nil && parsed.workspace != "" && (parsed.sub != "journal" || !filepath.IsAbs(parsed.workspace)) {
+		first = errors.New("--workspace requires hook journal and an absolute directory")
+	}
+	if first == nil && parsed.sub == "print-config" && parsed.record != "" {
+		first = errors.New("print-config takes no --record")
 	}
 	return parsed, first
 }
@@ -138,7 +148,7 @@ func runHookJournal(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	if parsed.record != "" {
 		return recordHookInput(parsed, stdin, stderr)
 	}
-	return runJournalHook(parsed.agent, stdin, stdout)
+	return runJournalHook(parsed.agent, parsed.workspace, stdin, stdout)
 }
 
 func runHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -170,6 +180,14 @@ func runHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 1
 		}
 		fmt.Fprintln(stdout, "selftest: OK")
+		return 0
+	case parsed.sub == "print-config":
+		text, err := hookagent.PrintConfig(parsed.agent)
+		if err != nil {
+			fmt.Fprintf(stderr, "achta hook: %v\n", err)
+			return 2
+		}
+		fmt.Fprint(stdout, text)
 		return 0
 	case parsed.record != "":
 		return recordHookInput(parsed, stdin, stderr)

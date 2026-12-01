@@ -15,8 +15,14 @@ Release changes are recorded under their exact version, newest first.
 - `achta hook --help` prints the registration for each agent, `--record ABS_DIR`
   saves one raw input as a fixture and allows, and `achta hook --selftest`
   replays fixtures against the verdict table;
-- the codex format is unverified, and no agent has a recorded fixture yet:
-  record one session per agent before relying on codex, opencode or agy.
+- `achta hook print-config --agent AGENT` prints one registration; for opencode
+  it prints a generic plugin file shipped with achta, ready for
+  `.opencode/plugins/achta.js`;
+- `--record` scrubs secrets and home paths before writing; `hook journal
+  --workspace ABS` sets the journal root;
+- the hook code names no project or user path; the codex format follows its
+  documentation, but no agent has a recorded fixture yet: record one session per
+  agent before relying on codex, opencode or agy.
 
 ## v0.5.24 — 2026-11-11
 

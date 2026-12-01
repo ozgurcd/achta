@@ -1212,3 +1212,20 @@ format follows the brief and is unverified (its documentation host was not
 reachable); no agent has a recorded fixture. HOOK-CD-WORKDIR-1 and
 HOOK-CD-RETRY-1 were amended, rehashed and re-proved by mutation; the floor
 stays 67.
+
+## [2026-12-01] feature | ACHTA-HOOK-AGENT generic
+
+The revised brief makes achta's hooks project-agnostic. The codex format is now
+confirmed from learn.chatgpt.com/docs/hooks (shell `tool_name` "Bash",
+`tool_input.command`, exit 2 deny, SessionStart sources
+startup/resume/clear/compact/fork); the registration moves to `hooks.json`.
+opencode: achta ships a generic plugin template
+(`internal/hookagent/templates/opencode-achta.js`, opencode 2 `Plugin.define`
+with a v1 fallback) per opencode.ai/docs/build/plugins/server, printed by the new
+`achta hook print-config --agent AGENT`; the read layer accepts opencode 2
+names (`shell`, `args.path`) and 1 names (`bash`, `args.filePath`). `--record`
+scrubs secret-like values and home paths. `hook journal --workspace ABS` sets
+the journal root. Documented samples and hookcd tests use neutral paths
+(`/work/repo`, `/work/home`), and a guard test keeps project names and user
+paths out of the hook code, fixtures, template and help. Still no recorded
+fixture for any agent.

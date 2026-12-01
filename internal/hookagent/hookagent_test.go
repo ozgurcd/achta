@@ -41,6 +41,14 @@ func TestReadLayer(t *testing.T) {
 		{name: "codex bash", agent: Codex, payload: `{"cwd":"/w","tool_name":"Bash","tool_input":{"command":"git status"}}`,
 			want: Event{Tool: "Bash", Kind: Shell, Command: "git status", CWD: "/w"}},
 		{name: "codex patch without input object denies", agent: Codex, payload: `{"tool_name":"apply_patch","tool_input":"x"}`, errTool: "apply_patch"},
+		{name: "codex patch is a patch", agent: Codex, payload: `{"tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch"}}`,
+			want: Event{Tool: "apply_patch", Kind: Patch}},
+		{name: "opencode 2 shell", agent: OpenCode, payload: `{"tool":"shell","args":{"command":"make","workdir":"/w"},"directory":"/d"}`,
+			want: Event{Tool: "shell", Kind: Shell, Command: "make", CWD: "/w"}},
+		{name: "opencode 2 edit path, cwd from directory", agent: OpenCode, payload: `{"tool":"edit","args":{"path":"/w/a"},"directory":"/d"}`,
+			want: Event{Tool: "edit", Kind: Edit, Paths: []string{"/w/a"}, CWD: "/d"}},
+		{name: "opencode edit path not a string denies", agent: OpenCode, payload: `{"tool":"edit","args":{"path":7,"filePath":"/w/a"}}`, errTool: "edit"},
+		{name: "opencode write without path denies", agent: OpenCode, payload: `{"tool":"write","args":{"content":"x"}}`, errTool: "write"},
 		{name: "opencode bash with workdir", agent: OpenCode, payload: `{"tool":"bash","sessionID":"s","args":{"command":"make","workdir":"/w"}}`,
 			want: Event{Tool: "bash", Kind: Shell, Command: "make", CWD: "/w", Session: "s"}},
 		{name: "opencode write", agent: OpenCode, payload: `{"tool":"write","args":{"filePath":"/w/a"}}`,
@@ -232,6 +240,10 @@ func TestRecord(t *testing.T) {
 	if data, _ := os.ReadFile(first); string(data) != "raw" {
 		t.Fatalf("recorded %q", data)
 	}
+	scrubbed, err := Record(dir, Codex, []byte(`{"tool_input":{"command":"export GH_TOKEN=abc123"}}`), now)
+	if data, _ := os.ReadFile(scrubbed); err != nil || strings.Contains(string(data), "abc123") {
+		t.Fatalf("recorded %q err=%v", data, err)
+	}
 	if _, err := Record("rel", Agy, nil, now); err == nil {
 		t.Fatal("relative directory accepted")
 	}
@@ -258,13 +270,59 @@ func TestParseRefusesUnknownAgent(t *testing.T) {
 	}
 }
 
-func TestHelpNamesEveryAgent(t *testing.T) {
+// TestPrintConfig is the registration table: each agent's printed config
+// registers both hooks, and help carries every registration.
+func TestPrintConfig(t *testing.T) {
 	t.Parallel()
 
 	help := Help()
-	for _, want := range []string{"achta hook cd --agent claude", "achta hook journal --agent claude", "achta hook cd --agent codex", "achta hook cd --agent opencode", "achta hook cd --agent agy", "achta hook journal --agent agy"} {
-		if !strings.Contains(help, want) {
-			t.Fatalf("help lacks %q", want)
+	want := map[Agent][]string{
+		Claude:   {"achta hook cd --agent claude", "achta hook journal --agent claude", `"matcher": "Bash"`},
+		Codex:    {"achta hook cd --agent codex", "achta hook journal --agent codex", `"matcher": "^Bash$"`},
+		OpenCode: {`"hook", ...args, "--agent", "opencode"`, `achta(["cd"]`, `achta(["journal"]`, `ctx.tool.hook("execute.before"`, `"tool.execute.before"`},
+		Agy:      {"achta hook cd --agent agy", "achta hook journal --agent agy", `"matcher": "run_command"`},
+	}
+	for _, agent := range Agents {
+		text, err := PrintConfig(agent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, fragment := range want[agent] {
+			if !strings.Contains(text, fragment) {
+				t.Fatalf("%s config lacks %q", agent, fragment)
+			}
+		}
+		if agent != OpenCode && !strings.Contains(help, text) {
+			t.Fatalf("help lacks the %s registration", agent)
+		}
+	}
+	if !strings.Contains(help, "achta hook print-config --agent opencode > PROJECT/.opencode/plugins/achta.js") {
+		t.Fatal("help lacks the opencode plugin step")
+	}
+	if _, err := PrintConfig("gemini"); err == nil {
+		t.Fatal("unknown agent printed")
+	}
+}
+
+// TestScrub is the recording scrub table.
+func TestScrub(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, home, in, want string
+	}{
+		{"home directory", "/home/u", `{"cwd":"/home/u/src"}`, `{"cwd":"/work/home/src"}` + "\n"},
+		{"home outside /home and /Users", "/srv/u", `{"a":"/srv/u","b":"/srv/u2/x"}`, `{"a":"/work/home","b":"/srv/u2/x"}` + "\n"},
+		{"other user path", "", `{"p":"/Users/someone/x y"}`, `{"p":"/work/home/x y"}` + "\n"},
+		{"secret-named key", "", `{"auth_token":"t1","n":"x"}`, `{"auth_token":"[REDACTED]","n":"x"}` + "\n"},
+		{"secret in a command", "", `{"c":"export API_KEY=k1 && curl -H 'Authorization: Bearer abc.def'"}`, `{"c":"export API_KEY=[REDACTED] && curl -H 'Authorization: [REDACTED]'"}` + "\n"},
+		{"token shapes", "", `{"c":"ghp_abcdefghijklmnopqrstuvwx sk-abcdefghijklmnopqr"}`, `{"c":"[REDACTED] [REDACTED]"}` + "\n"},
+		{"numbers survive", "", `{"n":12345678901234567890}`, `{"n":12345678901234567890}` + "\n"},
+		{"not json is scrubbed as text", "/home/u", `cookie=c1 /home/u/a`, `cookie=[REDACTED] /work/home/a`},
+	}
+	for _, test := range tests {
+		if got := string(Scrub([]byte(test.in), test.home)); got != test.want {
+			t.Fatalf("%s: %q, want %q", test.name, got, test.want)
 		}
 	}
 }

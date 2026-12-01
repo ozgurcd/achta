@@ -1,1 +1,1 @@
-{"session_id":"doc-session","transcript_path":"/home/doc/.codex/sessions/doc.jsonl","cwd":"/home/doc/project","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}
+{"session_id":"doc-session","transcript_path":"/work/home/.codex/sessions/doc.jsonl","cwd":"/work/repo","hook_event_name":"PreToolUse","model":"doc-model","permission_mode":"default","turn_id":"doc-turn","tool_name":"Bash","tool_use_id":"doc-call","tool_input":{"command":"git status"}}

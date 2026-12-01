@@ -14,8 +14,13 @@ now denied with the tool's name instead of warning and allowing; a command the
 shell rule cannot parse still warns and allows. New: `--record ABS_DIR` saves
 raw input as a fixture, `achta hook --selftest [--fixtures ABS_DIR]` replays
 fixtures against the verdict table, and `achta hook --help` prints each agent's
-registration. The codex format is unverified and no agent has a recorded
-fixture yet.
+registration. The hooks are project-agnostic: `achta hook print-config --agent
+AGENT` prints one registration, and for opencode a generic plugin file that
+achta ships; recordings are scrubbed of secrets and home paths; `hook journal
+--workspace ABS` sets the journal root; documented samples use neutral paths,
+and a test keeps project names and user paths out of the hook code. The codex
+format follows learn.chatgpt.com/docs/hooks and opencode 2 and 1 tool names are
+read; no agent has a recorded fixture yet.
 
 ## v0.5.24 — 2026-11-11
 

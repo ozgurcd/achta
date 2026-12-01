@@ -287,7 +287,11 @@ cannot be read is denied, naming the tool; a command the rule cannot parse
 still warns and allows. `achta hook --help` prints the registration for each
 agent, `--record ABS_DIR` saves one raw input as a test fixture and allows, and
 `achta hook --selftest [--fixtures ABS_DIR]` replays fixtures against the
-verdict table.
+verdict table. `achta hook print-config --agent AGENT` prints one agent's
+registration; for opencode, which has no command hooks, it prints a generic
+plugin to save as `.opencode/plugins/achta.js`. Recordings are scrubbed of
+secrets and home paths. `achta hook journal --workspace ABS` sets the journal
+root.
 
 The stable hook contract is `achta.hook-cd.v1`. A Claude Code owner can add
 this object to the existing `hooks.PreToolUse` array in the machine-local

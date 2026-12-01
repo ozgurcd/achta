@@ -70,7 +70,7 @@ func Selftest(fsys fs.FS, limits hookcd.Limits) SelftestReport {
 				}
 				failed := 0
 				for _, row := range hookcd.VerdictTable {
-					if problem := replay(agent, data, row, limits); problem != "" {
+					if problem := replay(agent, event.Tool, data, row, limits); problem != "" {
 						failed++
 						fail("%s: %s: %s", name, row.Name, problem)
 					}
@@ -100,8 +100,8 @@ func Selftest(fsys fs.FS, limits hookcd.Limits) SelftestReport {
 
 // replay runs one verdict row through an agent's whole pipeline and returns a
 // problem description, or "" when the verdict and the agent output agree.
-func replay(agent Agent, fixture []byte, row hookcd.VerdictCase, limits hookcd.Limits) string {
-	payload, err := withCommand(fixture, commandPath(agent), row.Command)
+func replay(agent Agent, tool string, fixture []byte, row hookcd.VerdictCase, limits hookcd.Limits) string {
+	payload, err := withCommand(fixture, commandPath(agent, tool), row.Command)
 	if err != nil {
 		return err.Error()
 	}

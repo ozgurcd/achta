@@ -201,4 +201,12 @@ func TestJournalHookAgents(t *testing.T) {
 		t.Fatalf("codex startup output %q", out)
 	}
 	journalCommand(t, `{}`, 2, "hook", "journal", "--agent", "gemini")
+	// --workspace replaces discovery from the session directory.
+	elsewhere := t.TempDir()
+	if out := journalCommand(t, `{"source":"resume","cwd":"`+elsewhere+`"}`, 0, "hook", "journal", "--workspace", repo); !strings.Contains(out, "JOURNAL@") {
+		t.Fatalf("workspace output %q", out)
+	}
+	if out := journalCommand(t, `{"source":"resume","cwd":"`+elsewhere+`"}`, 0, "hook", "journal", "--workspace", "relative"); out != "" {
+		t.Fatalf("relative workspace output %q", out)
+	}
 }

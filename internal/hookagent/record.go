@@ -9,9 +9,10 @@ import (
 	"time"
 )
 
-// Record writes one raw hook input to DIR/<agent>-<UTC time>.json (file 0600)
-// for use as a test fixture. DIR must be absolute; it is created 0700 when
-// missing and refused when it is a symlink or open to group or others.
+// Record writes one hook input, scrubbed of secrets and user home paths, to
+// DIR/<agent>-<UTC time>.json (file 0600) for use as a test fixture. DIR must
+// be absolute; it is created 0700 when missing and refused when it is a
+// symlink or open to group or others.
 func Record(dir string, agent Agent, payload []byte, now time.Time) (string, error) {
 	if _, err := Parse(string(agent)); err != nil {
 		return "", err
@@ -32,6 +33,8 @@ func Record(dir string, agent Agent, payload []byte, now time.Time) (string, err
 	if info.Mode().Perm()&0077 != 0 {
 		return "", errors.New("record directory must be private (0700)")
 	}
+	home, _ := os.UserHomeDir()
+	payload = Scrub(payload, home)
 	stamp := now.UTC().Format("20060102T150405.000000000Z")
 	for attempt := 0; attempt < 100; attempt++ {
 		name := fmt.Sprintf("%s-%s.json", agent, stamp)

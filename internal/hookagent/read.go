@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 )
 
 // MaxInput bounds one hook input document.
@@ -28,10 +29,20 @@ func (e ReadError) Error() string {
 
 // toolSpec maps one agent tool name to a kind and the input field that holds
 // its command (shell), its file path (edit, write, multi_edit) or its patch
-// (patch). An empty field on a patch tool only requires an input object.
+// (patch). An empty field on a patch tool only requires an input object. A
+// field may list alternatives separated by "|" (an agent version renamed it);
+// the first one present in the input is read.
 type toolSpec struct {
 	kind  Kind
 	field string
+}
+
+// fields returns the alternative input field names of a tool.
+func (s toolSpec) fields() []string {
+	if s.field == "" {
+		return nil
+	}
+	return strings.Split(s.field, "|")
 }
 
 // format describes one agent's hook input as paths of JSON object keys.
@@ -73,8 +84,9 @@ var formats = map[Agent]format{
 		toolCWD: [][]string{{"cwd"}}, startCWD: [][]string{{"cwd"}},
 		tools: claudeTools, bareShell: "Bash",
 	},
-	// Codex follows the Claude-like PreToolUse shape (ACHTA-HOOK-AGENT
-	// brief); its documentation was not reachable when this was written.
+	// Codex hooks (learn.chatgpt.com/docs/hooks): the shell tool (and unified
+	// exec) report tool_name "Bash"; Bash and apply_patch carry their text in
+	// tool_input.command; SessionStart reports source.
 	Codex: {
 		tool: []string{"tool_name"}, input: []string{"tool_input"}, event: []string{"hook_event_name"},
 		session: []string{"session_id"}, source: []string{"source"},
@@ -85,29 +97,36 @@ var formats = map[Agent]format{
 		},
 		bareShell: "Bash",
 	},
-	// opencode has no command hooks; its plugin passes its own tool name,
-	// session and args, and its own journal source and directory.
+	// opencode has no command hooks; the shipped plugin template passes
+	// opencode's own tool name, session and args, and its own journal source
+	// and directory. Tool names cover opencode 2 (shell, path) and 1 (bash,
+	// filePath) per opencode.ai/docs/tools and docs/build/plugins/migrate-v1.
 	OpenCode: {
 		tool: []string{"tool"}, input: []string{"args"},
 		session: []string{"sessionID"}, source: []string{"source"},
 		toolCWD:  [][]string{{"args", "workdir"}, {"directory"}},
 		startCWD: [][]string{{"directory"}, {"cwd"}},
 		tools: map[string]toolSpec{
-			"bash":        {Shell, "command"},
-			"edit":        {Edit, "filePath"},
-			"write":       {Write, "filePath"},
-			"multiedit":   {MultiEdit, "filePath"},
-			"patch":       {Patch, ""},
-			"apply_patch": {Patch, ""},
-			"read":        {Read, ""},
-			"glob":        {Read, ""},
-			"grep":        {Read, ""},
-			"list":        {Read, ""},
-			"webfetch":    {Read, ""},
-			"websearch":   {Read, ""},
-			"todoread":    {Read, ""},
-			"todowrite":   {Other, ""},
-			"task":        {Other, ""},
+			"shell":          {Shell, "command"},
+			"bash":           {Shell, "command"},
+			"edit":           {Edit, "path|filePath"},
+			"write":          {Write, "path|filePath"},
+			"multiedit":      {MultiEdit, "path|filePath"},
+			"patch":          {Patch, ""},
+			"apply_patch":    {Patch, ""},
+			"read":           {Read, ""},
+			"glob":           {Read, ""},
+			"grep":           {Read, ""},
+			"list":           {Read, ""},
+			"webfetch":       {Read, ""},
+			"websearch":      {Read, ""},
+			"todoread":       {Read, ""},
+			"todowrite":      {Other, ""},
+			"task":           {Other, ""},
+			"subagent":       {Other, ""},
+			"question":       {Other, ""},
+			"skill":          {Other, ""},
+			"generate_image": {Other, ""},
 		},
 	},
 	// agy hooks.json (antigravity.google/docs/hooks): toolCall.name and
@@ -240,12 +259,21 @@ func ReadTool(agent Agent, payload []byte) (Event, error) {
 	if _, isObject := input.(map[string]any); !ok || !isObject {
 		return event, ReadError{Tool: tool, Reason: "tool input is not an object"}
 	}
-	if spec.field == "" {
+	names := spec.fields()
+	if len(names) == 0 {
 		return event, nil
 	}
-	field, ok := lookupString(document, append(append([]string{}, f.input...), spec.field))
+	var field string
+	for _, name := range names {
+		path := append(append([]string{}, f.input...), name)
+		if _, present := lookup(document, path); present {
+			field, ok = lookupString(document, path)
+			break
+		}
+		ok = false
+	}
 	if !ok || (spec.kind != Shell && field == "") {
-		return event, ReadError{Tool: tool, Reason: spec.field + " is missing or not a string"}
+		return event, ReadError{Tool: tool, Reason: strings.Join(names, " or ") + " is missing or not a string"}
 	}
 	if spec.kind == Shell {
 		event.Command = field
@@ -289,14 +317,13 @@ func ReadSession(agent Agent, payload []byte) (Event, error) {
 	return event, nil
 }
 
-// commandPath is where the agent's shell tool carries its command; selftest
-// substitutes verdict-table commands there.
-func commandPath(agent Agent) []string {
+// commandPath is where the named shell tool of an agent carries its command;
+// selftest substitutes verdict-table commands there.
+func commandPath(agent Agent, tool string) []string {
 	f := formats[agent]
-	for _, spec := range f.tools {
-		if spec.kind == Shell {
-			return append(append([]string{}, f.input...), spec.field)
-		}
+	spec, ok := f.tools[tool]
+	if !ok || spec.kind != Shell || len(spec.fields()) == 0 {
+		return nil
 	}
-	return nil
+	return append(append([]string{}, f.input...), spec.fields()[0])
 }
