@@ -3,7 +3,7 @@ title: achta
 category: repo
 status: authoritative
 sources: PROJECT_SPEC.md, README.md, Makefile, RULE-FLOOR.md, RELEASE_NOTES.md
-updated: 2026-11-26
+updated: 2026-12-01
 verified: 2026-11-03
 co_versioned: true
 ---
@@ -272,3 +272,4 @@ Verification and both release stages use `ozgurcd/lictor/.github/actions/go-tool
 | 2026-11-11 | `co-versioned` | ACHTA-WITNESS-FAILED-NAMES: advance source and exact fixtures to v0.5.24 with changelog and release notes for the witness summary `failed_target_names` and `missing_target_names` arrays; the owner merges and publishes the annotated tag, which releases the Homebrew cask. |
 | 2026-11-14 | `co-versioned` | ACHTA-CI-ONCE: owner instruction, CI runs each check once per change. `verify.yml` runs on pull requests and `workflow_dispatch`, not also on push to main; release.yml is one job without the re-run `make verify`, `make release-check` and snapshot build; `make verify` drops `go build ./...` and its `release-notes-check` prerequisite. RELEASE-NOTES-LOCAL-PARITY-1 and RELEASE-PINNED-CHECK-1 amended, rehashed and re-proved by mutation; floor stays 67; P-081 supersedes P-078. |
 | 2026-11-26 | `co-versioned` | ACHTA-HOOK-AGENT: `hook cd` and `hook journal` gain `--agent claude\|codex\|opencode\|agy` through `internal/hookagent` read/decide/write layers, `--record ABS_DIR`, `hook --selftest` replaying the shared verdict table (moved to `hookcd.VerdictTable`, three rows added) through every agent, and per-agent registration in `hook --help`; unreadable hook input now denies; HOOK-CD-WORKDIR-1 and HOOK-CD-RETRY-1 amended, rehashed and re-proved by mutation; floor stays 67. |
+| 2026-12-01 | `co-versioned` | ACHTA-HOOK-AGENT generic: codex format confirmed from its hooks documentation (registration now `hooks.json`); shipped generic opencode plugin template and `hook print-config --agent AGENT`; opencode 2 tool names read; `--record` scrubs secrets and home paths; `hook journal --workspace ABS`; neutral sample paths and a guard test against project names and user paths in hook code, fixtures and help. |

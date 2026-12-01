@@ -111,24 +111,24 @@ func TestVariableExpansionTable(t *testing.T) {
 
 		// Review ACHTA-ACH05-REVIEW-1104 F2: an assignment that may not run.
 		{"review F2 or-list assignment", `true || D=/tmp/f; git -C "$D" commit -m x`, Deny},
-		{"review F2 and-list assignment", `false && D=/Users/x/r; git -C "$D" commit -m x`, Deny},
+		{"review F2 and-list assignment", `false && D=/work/repo; git -C "$D" commit -m x`, Deny},
 		{"review F2 assignment after and-list tail", `true && D=/abs/repo && git -C "$D" commit -m x`, Deny},
 		{"review F2 assignment before or", `D=/abs/repo || true; git -C "$D" commit -m x`, Deny},
 		{"review F2 newline continues an and-list", "true &&\nD=/abs/repo\ngit -C \"$D\" commit -m x", Deny},
-		{"review F2 if body", "if false; then\nD=/Users/x/r\nfi\ngit -C \"$D\" commit -m x", Deny},
-		{"review F2 if body on one line", `if false; then D=/Users/x/r; fi; git -C "$D" commit -m x`, Deny},
+		{"review F2 if body", "if false; then\nD=/work/repo\nfi\ngit -C \"$D\" commit -m x", Deny},
+		{"review F2 if body on one line", `if false; then D=/work/repo; fi; git -C "$D" commit -m x`, Deny},
 		{"review F2 else body", "if true; then :; else\nD=/abs/repo\nfi\ngit -C \"$D\" commit -m x", Deny},
 		{"review F2 while body", "while false; do\nD=/abs/repo\ndone\ngit -C \"$D\" commit -m x", Deny},
 		{"review F2 case body", "case x in y) D=/abs/repo;; esac\ngit -C \"$D\" commit -m x", Deny},
-		{"review F2 function body", "f() {\nD=/Users/x/r\n}\ngit -C \"$D\" commit -m x", Deny},
+		{"review F2 function body", "f() {\nD=/work/repo\n}\ngit -C \"$D\" commit -m x", Deny},
 		{"review F2 function keyword body", "function f\nD=/abs/repo\ngit -C \"$D\" commit -m x", Deny},
-		{"review F2 empty cd under the leading cd", "cd /Users/x/r\ntrue || D=/Users/x/r/sub\ncd \"$D\"\ngit commit -m x", Deny},
-		{"review F2 empty cd unquoted", "cd /Users/x/r\ntrue || D=/Users/x/r/sub\ncd $D\ngit commit -m x", Deny},
+		{"review F2 empty cd under the leading cd", "cd /work/repo\ntrue || D=/work/repo/sub\ncd \"$D\"\ngit commit -m x", Deny},
+		{"review F2 empty cd unquoted", "cd /work/repo\ntrue || D=/work/repo/sub\ncd $D\ngit commit -m x", Deny},
 
 		// Review F1: IFS splits an unquoted expansion.
 		{"review F1 IFS before assignment", `IFS=/; D=/tmp/f; touch $D`, Deny},
 		{"review F1 IFS after assignment", `D=/tmp/f; IFS=/; touch $D`, Deny},
-		{"review F1 IFS with a leading cd", "cd /Users/x/r\nIFS=/\nD=/tmp/f\ntouch $D", Deny},
+		{"review F1 IFS with a leading cd", "cd /work/repo\nIFS=/\nD=/tmp/f\ntouch $D", Deny},
 		{"review F1 IFS and a quoted use", `IFS=/; D=/abs/repo; git -C "$D" commit -m x`, Deny},
 		{"review F1 IFS in env prefix", `IFS=/ true; D=/tmp/f; touch $D`, Deny},
 		{"review F1 IFS unset", `D=/tmp/f; unset IFS; touch $D`, Deny},
@@ -143,8 +143,8 @@ func TestVariableExpansionTable(t *testing.T) {
 		// Review round 2 N1: bash assigns left to right, so a later assignment in
 		// one statement reads the NEW value of an earlier one. The hook expands
 		// with the table as it stood before the statement.
-		{"review N1 reset then copy", `D=/Users/x/r; D= E="$D"; git -C "$E" commit -m x`, Deny},
-		{"review N1 reset then copy under cd", "cd /Users/x/r\nD=/abs/ok; D= E=\"$D\"\ncd \"$E\"\ngit commit -m x", Deny},
+		{"review N1 reset then copy", `D=/work/repo; D= E="$D"; git -C "$E" commit -m x`, Deny},
+		{"review N1 reset then copy under cd", "cd /work/repo\nD=/abs/ok; D= E=\"$D\"\ncd \"$E\"\ngit commit -m x", Deny},
 		{"review N1 set then copy", `D=x E=$D; git -C "$E" commit -m x`, Deny},
 		{"review N1 set then quoted copy", `D=/abs/a E="$D"; git -C "$E" commit -m x`, Deny},
 		{"review N1 set then quoted copy of old value", `D=/abs/old; D=/abs/new E="$D"; git -C "$E" commit -m x`, Deny},

@@ -130,6 +130,11 @@ func TestHookAgentCommandLine(t *testing.T) {
 		{name: "selftest passes on documented samples", args: []string{"hook", "--selftest"}, code: 0, stdout: "PASS claude/"},
 		{name: "help prints registrations", args: []string{"hook", "--help"}, code: 0, stdout: "achta hook cd      [--agent AGENT]"},
 		{name: "missing subcommand refuses", args: []string{"hook"}, code: 2, stderr: "missing subcommand"},
+		{name: "opencode 2 shell denies a bare make", args: []string{"hook", "cd", "--agent", "opencode"}, input: `{"tool":"shell","args":{"command":"make verify"},"directory":"/r"}`, code: 2, stderr: "DENY"},
+		{name: "print-config prints the codex block", args: []string{"hook", "print-config", "--agent", "codex"}, code: 0, stdout: "achta hook cd --agent codex"},
+		{name: "print-config prints the opencode plugin", args: []string{"hook", "print-config", "--agent", "opencode"}, code: 0, stdout: `ctx.tool.hook("execute.before"`},
+		{name: "print-config refuses an unknown agent", args: []string{"hook", "print-config", "--agent", "gemini"}, code: 2, stderr: `unknown agent "gemini"`},
+		{name: "workspace only on journal", args: []string{"hook", "cd", "--workspace", "/r"}, input: `{}`, code: 2, stderr: "--workspace requires hook journal"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

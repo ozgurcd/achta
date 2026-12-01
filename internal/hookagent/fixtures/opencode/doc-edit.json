@@ -1,1 +1,1 @@
-{"tool":"edit","sessionID":"ses_doc","callID":"call_doc","args":{"filePath":"/home/doc/project/main.go","oldString":"a","newString":"b"}}
+{"tool":"edit","sessionID":"ses_doc","callID":"call_doc","args":{"filePath":"/work/repo/main.go","oldString":"a","newString":"b"}}

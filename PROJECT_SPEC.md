@@ -1389,11 +1389,18 @@ workspace-confined, invokes neither shell nor Git, and writes nothing.
 
 ```text
 achta hook cd      [--agent claude|codex|opencode|agy] [--record ABS_DIR]
-achta hook journal [--agent claude|codex|opencode|agy] [--record ABS_DIR]
+achta hook journal [--agent claude|codex|opencode|agy] [--record ABS_DIR] [--workspace ABS]
 achta hook --record ABS_DIR [--agent AGENT]
 achta hook --selftest [--fixtures ABS_DIR]
+achta hook print-config --agent AGENT
 achta hook --help
 ```
+
+Achta's hooks are project-agnostic: no code, test, fixture, template, help
+text or default names an adopting project, repository, user or home directory
+(a test enforces this for the hook packages). Project settings come only from
+flags (`--workspace`, the `ACHTA_HOOK_CD_MAX_*` limits); without them the
+generic defaults apply.
 
 `hook cd` is workspace-independent and reads one bounded PreToolUse JSON
 document from stdin. It is three layers (`internal/hookagent`): a per-agent
@@ -1407,34 +1414,53 @@ read and write layers. `--agent` defaults to `claude`; an unknown agent exits 2.
 | Agent | Input read | Shell tool and command | Deny | Journal source | Context output |
 |---|---|---|---|---|---|
 | claude | `tool_name`, `tool_input`, `cwd` | `Bash` `command` (no `tool_name` with a `tool_input.command` string also reads as Bash) | exit 2, stderr | `source` compact/resume | `hookSpecificOutput.additionalContext` |
-| codex | as claude | `Bash` `command` | exit 2, stderr | `source` compact/resume | as claude |
-| opencode | plugin: `tool`, `sessionID`, `args` | `bash` `args.command` (`args.workdir` is the cwd) | exit 2, stderr (the plugin throws) | plugin `source` compact/resume, `directory` | the text on stdout |
+| codex | `tool_name`, `tool_input`, `cwd`, `session_id` | `Bash` `tool_input.command` (shell and unified exec) | exit 2, stderr | `source` compact/resume (of startup, resume, clear, compact, fork) | as claude |
+| opencode | shipped plugin: `tool`, `sessionID`, `args`, `directory` | `shell` (opencode 2) or `bash` (1) `args.command` (`args.workdir`, else `directory`, is the cwd) | exit 2, stderr (the plugin throws) | plugin `source` compact/resume, `directory` | the text on stdout |
 | agy | `toolCall.name`, `toolCall.args`, `conversationId`, `workspacePaths` | `run_command` `CommandLine` (`Cwd`) | exit 0, stdout `{"decision":"deny","reason":...}` | none: every SessionStart | `injectSteps[].systemMessage` |
 
 Write-capable tools by agent: claude `Edit`, `Write`, `MultiEdit`,
-`NotebookEdit`; codex `apply_patch`; opencode `edit`, `write`, `multiedit`,
-`patch`, `apply_patch`; agy `write_to_file`, `replace_file_content`,
+`NotebookEdit`; codex `apply_patch`; opencode `edit`, `write`, `multiedit`
+(path in `args.path`, opencode 2, or `args.filePath`, opencode 1), `patch`,
+`apply_patch`; agy `write_to_file`, `replace_file_content`,
 `multi_replace_file_content`. Each must carry its path (or, for patch tools, an
 input object). Input that is not one bounded JSON object, names no tool, or
 carries a shell or write-capable tool whose command or path cannot be read is
 denied with the tool's name (fail closed). A tool the agent's table does not
 know reads as `other` and is allowed. The claude format is the one the
-existing registrations use; the agy format comes from
-antigravity.google/docs/hooks; the codex format follows the Claude-like shape
-named by the ACHTA-HOOK-AGENT brief without verified documentation; the
-opencode format is the plugin contract printed by `hook --help`. None has a
-recorded fixture yet.
+existing registrations use; the codex format comes from
+learn.chatgpt.com/docs/hooks; the agy format from antigravity.google/docs/hooks;
+the opencode tool names from opencode.ai/docs/tools and the plugin API from
+opencode.ai/docs/build/plugins/server. No agent has a recorded fixture yet;
+the built-in `doc-*` samples follow those documents and use neutral paths
+(`/work/repo`, `/work/home`).
 
-`--record ABS_DIR` writes the raw input to `ABS_DIR/<agent>-<UTC time>.json`
+opencode has no command hooks, so achta ships a generic plugin
+(`internal/hookagent/templates/opencode-achta.js`, printed by
+`hook print-config --agent opencode`). Its opencode 2 part runs `hook cd` from
+`tool.hook("execute.before")` for every tool and throws on a non-zero exit or
+when achta cannot run; after `session.hook("compaction")`, and on the first
+model request of a session with history (resume), it runs `hook journal` and
+pushes the text into that request's system parts. Its opencode 1 part runs the
+same tool guard from `tool.execute.before`. `ACHTA_BIN` overrides the achta
+path. It names no project and needs no edits.
+
+`--record ABS_DIR` writes the input to `ABS_DIR/<agent>-<UTC time>.json`
 (the directory is created 0700 and refused when it is a symlink or open to
 group or others; the file is 0600, created exclusively) and allows without
-evaluating; a recording failure warns and still allows. `--selftest` replays
+evaluating; a recording failure warns and still allows. Before writing, string
+values under secret-named keys (token, secret, password, cookie, credential,
+auth, API or private key) become `[REDACTED]`, secret-shaped text (bearer
+values, `NAME=value` with a secret name, common token prefixes, JWTs) is
+redacted, and the home directory and any `/Users/NAME` or `/home/NAME` path
+become `/work/home`. `--selftest` replays
 `ABS_DIR/<agent>/*.json`, or the built-in documented samples: each shell
 fixture is replayed once per committed verdict-table row with the row's command
 substituted into the agent's command field, through read, decide and write;
 other tool fixtures must read; session fixtures must read and produce context.
 It exits 1 on any failure and reports recorded (non-`doc-`) fixtures per agent.
-`--help` prints each agent's registration.
+`--help` prints each agent's registration with `PROJECT` as the placeholder
+root; `print-config --agent AGENT` prints one of them (for opencode, the
+plugin file itself).
 
 The shell rule evaluates only the command string and never executes it. Heredoc bodies are stripped before statements are
 split on newline, semicolon, `&&`, or `||`; pipes stay within their statement.
@@ -2574,7 +2600,10 @@ The success machine document is achta.journal-note.v1.
 `hook journal` consumes a bounded SessionStart JSON payload through the same
 `--agent` read layer. Compact and resume sources, and a session start from an
 agent that reports no source (agy), produce the brief in the agent's context
-output (table in 7.25); other sources produce nothing. An unknown `--agent`
+output (table in 7.25); other sources produce nothing. The brief's root is
+`--workspace ABS` when given; otherwise the outermost directory above the
+session directory holding wiki/platform/decisions.md, else the session
+directory. A relative `--workspace` produces nothing. An unknown `--agent`
 exits 2. Input errors,
 unavailable evidence and timeouts produce nothing and exit zero. All work is
 bounded to two seconds. This context is reported evidence, not new authority.
